@@ -1,0 +1,249 @@
+# Dead Stock Clearance App: Build Plan
+
+> **App name not final.** Dev app is named "clearance - local" in the Partner Dashboard.
+> Candidates: Idlo (front-runner), Stalo, Clearo. Keep the name in one config constant (`APP_NAME`).
+
+> Single source of truth for what we build, in what order, and how we know it's done.
+> Tick boxes as work is finished. Add every decision to the Decision log at the bottom.
+
+---
+
+## 1. Product in one paragraph
+
+The app finds products that have stopped selling, shows the merchant how much money is tied up in them,
+and clears them with merchant-approved markdowns that never go below cost — then restores the original
+price automatically once an item sells again. We compete on **accuracy** (fewer false "dead" flags),
+**safety** (cost floor, full revert) and **proof** (cash recovered), not on feature count.
+
+### Not in scope (for v1)
+- Bundles / cart add-on offers
+- Multi-channel (Amazon, eBay) sync
+- AI listing rewrites
+- Purchase orders / reordering (Stocky-replacement territory)
+
+---
+
+## 2. Status overview
+
+| Phase | Name | Status |
+|---|---|---|
+| 0 | Foundation | ✅ Done |
+| 1 | Clearance action | ⬜ Next |
+| 2 | Auto price restore | ⬜ |
+| 3 | Settings | ⬜ |
+| 4 | Scheduled scans + weekly digest | ⬜ |
+| 5 | Smarter detection (differentiator) | ⬜ |
+| 6 | Billing & plans | ⬜ |
+| 7 | Compliance & uninstall cleanup | ⬜ |
+| 8 | Large stores (Bulk Operations) | ⬜ |
+| 9 | Deploy to OCI | ⬜ |
+| 10 | Beta & App Store launch | ⬜ |
+
+Rough effort: phases 1–3 ≈ 2–3 weeks, 4–8 ≈ 3–4 weeks, 9–10 ≈ 1–2 weeks (part-time pace varies).
+
+---
+
+## 3. Architecture & conventions
+
+- **Framework:** Shopify React Router template (TypeScript), Polaris web components, App Bridge.
+- **API:** Shopify GraphQL Admin API only (no REST). Version pinned in `shopify.app.toml`.
+- **DB:** Prisma ORM + MariaDB/MySQL (same engine and version locally and on the server).
+- **Folders:**
+  - `app/lib/*.server.ts` – business logic (detection, clearance, restore). No UI code here.
+  - `app/routes/app.*.tsx` – admin pages (loader = read, action = write).
+  - `app/routes/webhooks.*.tsx` – webhook handlers.
+  - `app/jobs/*.server.ts` – scheduled jobs (Phase 4+).
+- **Rules that never change:**
+  1. Never set a price below the variant's unit cost. No cost set → skip and report, never guess.
+  2. Every price change is recorded first, applied second, and can be reverted exactly.
+  3. Nothing is changed in a store without explicit merchant approval on first use.
+  4. Keep each GraphQL request under 1,000 cost points; paginate.
+  5. `npm run typecheck` passes before a task is marked done.
+- **Git:** one commit per finished task; message = task ID (e.g. `P1.3 apply clearance action`).
+
+---
+
+## 4. Data model (target, built up phase by phase)
+
+```prisma
+// Phase 0 (template) – Session model stays as generated.
+
+// Phase 1
+model ClearanceAction {
+  id          String          @id @default(cuid())
+  shop        String
+  discountPct Int
+  status      String          // APPLIED | PARTIALLY_REVERTED | REVERTED
+  source      String          @default("MANUAL") // MANUAL | RULE (Phase 4)
+  createdAt   DateTime        @default(now())
+  revertedAt  DateTime?
+  items       ClearanceItem[]
+  @@index([shop, createdAt])
+}
+
+model ClearanceItem {
+  id                     String          @id @default(cuid())
+  actionId               String
+  action                 ClearanceAction @relation(fields: [actionId], references: [id], onDelete: Cascade)
+  shop                   String
+  productId              String
+  variantId              String
+  title                  String          @db.Text
+  originalPrice          Decimal         @db.Decimal(12, 2)
+  originalCompareAtPrice Decimal?        @db.Decimal(12, 2)
+  newPrice               Decimal         @db.Decimal(12, 2)
+  unitCost               Decimal?        @db.Decimal(12, 2)
+  quantityAtApply        Int
+  status                 String          // ACTIVE | RESTORED_SOLD | REVERTED | SKIPPED
+  skipReason             String?         // NO_COST | BELOW_COST | PRICE_CHANGED_BY_MERCHANT
+  unitsSoldSinceApply    Int             @default(0)   // Phase 2
+  revenueSinceApply      Decimal         @default(0) @db.Decimal(12, 2) // Phase 2
+  restoredAt             DateTime?
+  @@index([shop, variantId, status])
+}
+
+// Phase 3
+model ShopSettings {
+  shop               String   @id
+  windowDays         Int      @default(60)
+  defaultDiscountPct Int      @default(20)
+  minMarginPct       Int      @default(0)   // price floor = cost * (1 + minMarginPct/100)
+  restoreAfterSales  Int      @default(1)   // restore price after N units sold
+  excludedTags       Json?    // string[]; null = none (MySQL JSON columns can't take a default)
+  excludedCollections Json?   // collection GIDs; null = none
+  digestEmail        String?
+  digestEnabled      Boolean  @default(true)
+  onboardingDone     Boolean  @default(false)
+  updatedAt          DateTime @updatedAt
+}
+
+// Phase 4
+model ScanRun {
+  id               String   @id @default(cuid())
+  shop             String
+  windowDays       Int
+  deadCount        Int
+  tiedUpValue      Decimal  @db.Decimal(14, 2)
+  ordersScanned    Int
+  variantsChecked  Int
+  truncated        Boolean
+  createdAt        DateTime @default(now())
+  @@index([shop, createdAt])
+}
+```
+
+---
+
+## 5. Phases
+
+Each task: **what to build** → **done when** (acceptance test you can do by hand on the dev store).
+
+### Phase 0 – Foundation ✅
+- [x] P0.1 Scaffold from Shopify React Router template
+- [x] P0.2 Dead stock page (30/45/60-day window, value tied up, test toggle)
+- [x] P0.3 Switch Prisma to MariaDB/MySQL
+- [x] P0.4 Git repo + CLAUDE.md + this plan
+
+### Phase 1 – Clearance action
+- [ ] **P1.1 Models** – add `ClearanceAction`, `ClearanceItem`; run migration.
+  *Done when:* tables visible in phpMyAdmin.
+- [ ] **P1.2 Read unit cost** – extend detection query with `inventoryItem { unitCost { amount } }`; show Cost column.
+  *Done when:* products with a cost show it; products without show "—".
+- [ ] **P1.3 Select + apply** – row checkboxes, discount selector (10/20/30/custom), "Apply clearance" with a confirm modal listing what will change.
+  For each variant: record original price + compare-at → set `compareAtPrice = original price`, `price = discounted`, via `productVariantsBulkUpdate`.
+  Below cost or no cost → `SKIPPED` with reason, not changed.
+  *Done when:* storefront shows the strike-through sale price; skipped items are listed with a reason.
+- [ ] **P1.4 Clearance history page** – list actions (date, items, discount, status) and items per action.
+  *Done when:* every applied action appears with correct counts.
+- [ ] **P1.5 Revert** – per action and per item; restores exact `originalPrice` and `originalCompareAtPrice` (including null).
+  If the merchant changed the price manually since, don't overwrite — mark `PRICE_CHANGED_BY_MERCHANT` and show it.
+  *Done when:* apply → revert returns the product to exactly its previous state (check in admin).
+- [ ] **P1.6 Edge cases** – variant deleted, product archived, multi-currency store, API error halfway (partial apply must be recorded and revertable).
+
+### Phase 2 – Auto price restore
+- [ ] **P2.1 Orders webhook** – subscribe to `orders/create`; for each line item whose variant has an `ACTIVE` clearance item, increment `unitsSoldSinceApply` and revenue.
+  Note: order webhooks touch **protected customer data** — request access in the Partner Dashboard (App setup → API access → Protected customer data). Only order/line-item fields are needed, no customer fields.
+- [ ] **P2.2 Restore rule** – when `unitsSoldSinceApply >= restoreAfterSales`, restore original price/compare-at and mark `RESTORED_SOLD`.
+  *Done when:* a test order on a cleared product restores its price within a minute.
+- [ ] **P2.3 Cash recovered** – dashboard card: units sold and revenue from cleared items (all time / last 30 days).
+- [ ] **P2.4 Idempotency** – webhook retries must not double count (store processed order IDs or use the webhook ID).
+
+### Phase 3 – Settings
+- [ ] **P3.1 Settings page** for every `ShopSettings` field, with validation.
+- [ ] **P3.2 Exclusions** – by tag and collection, applied in detection.
+- [ ] **P3.3 Margin floor** – `minMarginPct` used by apply.
+- [ ] **P3.4 Onboarding** – first-run screen: explain, set window and discount, require "I approve" before any change.
+  *Done when:* a new install can't apply anything before onboarding is finished.
+
+### Phase 4 – Scheduled scans + weekly digest
+- [ ] **P4.1 Scheduler** – daily scan per installed shop (node-cron in the app process, or OS cron calling a protected internal route). Uses offline sessions.
+- [ ] **P4.2 Save `ScanRun`** + trend chart on the home page (dead count and value over time).
+- [ ] **P4.3 Weekly email digest** – new dead items, value tied up, cash recovered. SMTP or a transactional email service.
+- [ ] **P4.4 Optional auto-rules** (paid plans) – "discount X% after Y days dead", still respecting cost floor, recorded as `source = RULE`.
+
+### Phase 5 – Smarter detection (the differentiator)
+- [ ] **P5.1 Status levels** – healthy / slow / at risk / dead, based on sell-through and days of stock left, not only "zero sales".
+- [ ] **P5.2 Seasonality guard** – don't flag items that sold in the same season last year (needs `read_all_orders`; request it).
+- [ ] **P5.3 "Why flagged" reason** on every row.
+- [ ] **P5.4 False-flag tracking** – merchant can mark "not dead"; track the rate as our quality metric.
+
+### Phase 6 – Billing & plans
+- [ ] **P6.1** Plans via Shopify Billing API (`billing.require` / `billing.request`):
+  Free (200 variants) · Starter $12 (1,000) · Growth $29 (5,000) · Scale $59 (unlimited). 14-day trial on paid plans.
+- [ ] **P6.2** Feature gates per plan (auto-rules, digest, multi-location on Growth+).
+- [ ] **P6.3** Test with test charges on the dev store; upgrade, downgrade, cancel.
+
+### Phase 7 – Compliance & uninstall
+- [ ] **P7.1** Mandatory webhooks: `customers/data_request`, `customers/redact`, `shop/redact` (uncomment in `shopify.app.toml`, add handlers).
+- [ ] **P7.2** `app/uninstalled`: delete sessions; schedule shop data deletion (honour `shop/redact`).
+- [ ] **P7.3** Privacy policy page and support email.
+
+### Phase 8 – Large stores
+- [ ] **P8.1** Replace paged scan with Bulk Operations (`bulkOperationRunQuery`) for orders and variants; poll or use the `bulk_operations/finish` webhook.
+- [ ] **P8.2** Background scan with progress indicator instead of scanning on page load.
+- [ ] **P8.3** Test with 10,000+ variants (generate test data).
+
+### Phase 9 – Deploy to OCI
+- [ ] **P9.1** VM: Node LTS, PM2, Nginx, Certbot (Let's Encrypt), MariaDB/MySQL bound to localhost.
+- [ ] **P9.2** Open ports 80/443 in **both** the OCI security list and the VM firewall.
+- [ ] **P9.3** Production env vars; `npm run build` + `npm run setup` (prisma migrate deploy); PM2 startup on reboot.
+- [ ] **P9.4** `shopify app deploy` with the production URL; daily DB backup (mysqldump + copy off the server).
+- [ ] **P9.5** Uptime check and error logging.
+
+### Phase 10 – Beta & launch
+- [ ] **P10.1** Final name + domain + trademark check; create the production app (or rename) in the Partner Dashboard; app icon and screenshots.
+- [ ] **P10.2** Private beta with 10–25 real merchants (custom distribution or unlisted).
+- [ ] **P10.3** Measure: false-flag rate, install→paid conversion, monthly churn, cash recovered per store.
+- [ ] **P10.4** Go/no-go on public launch (business case targets: ≥12% conversion, ≤5% monthly churn).
+- [ ] **P10.5** App Store listing and submission for review; ask beta merchants for reviews.
+
+---
+
+## 6. Testing checklist (run before ending any phase)
+
+- [ ] `npm run typecheck` and `npm run lint` pass
+- [ ] Fresh install on the dev store works end to end
+- [ ] Apply → revert leaves products exactly as before
+- [ ] Nothing ever priced below cost
+- [ ] Works with: single-variant products, multi-variant products, products without cost, archived products
+- [ ] Uninstall + reinstall works
+
+---
+
+## 7. Decision log
+
+| Date | Decision | Why |
+|---|---|---|
+| 2026-12-05 | Shopify React Router template (TypeScript) over Laravel | Best AI-generated code quality; learning TS/React for career |
+| 2026-12-05 | Prisma + MySQL/MariaDB | Familiar from Laravel; Prisma ORM is free/open source |
+| 2026-12-05 | Host on OCI Always Free VM, not shared hosting | Node app needs a long-running process, HTTPS, webhooks |
+| 2026-12-05 | Clearance by price + compare-at change, not discount codes | Shows sale price everywhere (incl. POS), simple exact revert, no automatic-discount cap |
+| 2026-12-05 | Name not final; dev app = "clearance - local"; Idlo is front-runner | Domain, App Store and trademark checks pending |
+| 2026-12-05 | 60-day max window for now | `read_orders` limit; `read_all_orders` needed later (Phase 5) |
+
+## 8. Open questions
+
+- Final app name (Idlo? Stalo? Clearo?) and domain — dev app currently "clearance - local"
+- Email provider for the digest
+- Should auto-rules be Starter or Growth only?
+- Do we support stores with multiple currencies / markets in v1?
