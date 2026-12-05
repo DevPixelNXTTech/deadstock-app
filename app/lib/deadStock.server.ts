@@ -25,6 +25,8 @@ export interface DeadVariant {
 	variantTitle: string;
 	sku: string | null;
 	price: number;
+	/** Unit cost from the inventory item; null when the merchant hasn't set one */
+	unitCost: number | null;
 	quantity: number;
 	/** price x quantity, i.e. value at retail price */
 	tiedUpValue: number;
@@ -75,6 +77,7 @@ const VARIANTS_QUERY = `#graphql
         sku
         price
         inventoryQuantity
+        inventoryItem { unitCost { amount } }
         product { id title status createdAt }
       }
     }
@@ -152,6 +155,7 @@ export async function findDeadStock(
 					sku: string | null;
 					price: string;
 					inventoryQuantity: number | null;
+					inventoryItem: { unitCost: { amount: string } | null } | null;
 					product: { id: string; title: string; status: string; createdAt: string };
 				}[];
 			};
@@ -168,6 +172,7 @@ export async function findDeadStock(
 			if (tooNew || sold.has(v.id)) continue;
 
 			const price = Number(v.price);
+			const cost = v.inventoryItem?.unitCost?.amount;
 			deadVariants.push({
 				variantId: v.id,
 				productId: v.product.id,
@@ -175,6 +180,7 @@ export async function findDeadStock(
 				variantTitle: v.title,
 				sku: v.sku,
 				price,
+				unitCost: cost == null ? null : Number(cost),
 				quantity: qty,
 				tiedUpValue: Math.round(price * qty * 100) / 100,
 				productCreatedAt: v.product.createdAt,

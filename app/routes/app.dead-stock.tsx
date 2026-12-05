@@ -78,6 +78,7 @@ export default function DeadStockPage() {
               <s-table-header>SKU</s-table-header>
               <s-table-header format="numeric">In stock</s-table-header>
               <s-table-header format="currency">Price</s-table-header>
+              <s-table-header format="currency">Cost</s-table-header>
               <s-table-header format="currency">Value tied up</s-table-header>
             </s-table-header-row>
             <s-table-body>
@@ -90,6 +91,7 @@ export default function DeadStockPage() {
                   <s-table-cell>{v.sku || "-"}</s-table-cell>
                   <s-table-cell>{v.quantity}</s-table-cell>
                   <s-table-cell>{money(v.price, report.currencyCode)}</s-table-cell>
+                  <s-table-cell>{v.unitCost == null ? "—" : money(v.unitCost, report.currencyCode)}</s-table-cell>
                   <s-table-cell>
                     <s-badge tone="critical">{money(v.tiedUpValue, report.currencyCode)}</s-badge>
                   </s-table-cell>

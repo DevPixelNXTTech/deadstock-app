@@ -147,7 +147,7 @@ Each task: **what to build** → **done when** (acceptance test you can do by ha
 ### Phase 1 – Clearance action
 - [x] **P1.1 Models** – add `ClearanceAction`, `ClearanceItem`; run migration.
   *Done when:* tables visible in phpMyAdmin.
-- [ ] **P1.2 Read unit cost** – extend detection query with `inventoryItem { unitCost { amount } }`; show Cost column.
+- [x] **P1.2 Read unit cost** – extend detection query with `inventoryItem { unitCost { amount } }`; show Cost column.
   *Done when:* products with a cost show it; products without show "—".
 - [ ] **P1.3 Select + apply** – row checkboxes, discount selector (10/20/30/custom), "Apply clearance" with a confirm modal listing what will change.
   For each variant: record original price + compare-at → set `compareAtPrice = original price`, `price = discounted`, via `productVariantsBulkUpdate`.
