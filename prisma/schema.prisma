@@ -34,3 +34,40 @@ model Session {
 
   @@index([shop])
 }
+
+// One merchant-approved clearance run: "discount these N variants by X%".
+model ClearanceAction {
+  id          String          @id @default(cuid())
+  shop        String
+  discountPct Int
+  status      String // APPLIED | PARTIALLY_REVERTED | REVERTED
+  source      String          @default("MANUAL") // MANUAL | RULE (Phase 4)
+  createdAt   DateTime        @default(now())
+  revertedAt  DateTime?
+  items       ClearanceItem[]
+
+  @@index([shop, createdAt])
+}
+
+// One variant inside a clearance run. Original prices are stored so every change can be reverted exactly.
+model ClearanceItem {
+  id                     String          @id @default(cuid())
+  actionId               String
+  action                 ClearanceAction @relation(fields: [actionId], references: [id], onDelete: Cascade)
+  shop                   String
+  productId              String
+  variantId              String
+  title                  String          @db.Text
+  originalPrice          Decimal         @db.Decimal(12, 2)
+  originalCompareAtPrice Decimal?        @db.Decimal(12, 2)
+  newPrice               Decimal         @db.Decimal(12, 2)
+  unitCost               Decimal?        @db.Decimal(12, 2)
+  quantityAtApply        Int
+  status                 String // ACTIVE | RESTORED_SOLD | REVERTED | SKIPPED
+  skipReason             String? // NO_COST | BELOW_COST | PRICE_CHANGED_BY_MERCHANT
+  unitsSoldSinceApply    Int             @default(0) // Phase 2
+  revenueSinceApply      Decimal         @default(0) @db.Decimal(12, 2) // Phase 2
+  restoredAt             DateTime?
+
+  @@index([shop, variantId, status])
+}

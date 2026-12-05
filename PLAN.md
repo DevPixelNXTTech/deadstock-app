@@ -28,7 +28,7 @@ price automatically once an item sells again. We compete on **accuracy** (fewer 
 | Phase | Name | Status |
 |---|---|---|
 | 0 | Foundation | ✅ Done |
-| 1 | Clearance action | ⬜ Next |
+| 1 | Clearance action | 🔄 In progress |
 | 2 | Auto price restore | ⬜ |
 | 3 | Settings | ⬜ |
 | 4 | Scheduled scans + weekly digest | ⬜ |
@@ -145,7 +145,7 @@ Each task: **what to build** → **done when** (acceptance test you can do by ha
 - [x] P0.4 Git repo + CLAUDE.md + this plan
 
 ### Phase 1 – Clearance action
-- [ ] **P1.1 Models** – add `ClearanceAction`, `ClearanceItem`; run migration.
+- [x] **P1.1 Models** – add `ClearanceAction`, `ClearanceItem`; run migration.
   *Done when:* tables visible in phpMyAdmin.
 - [ ] **P1.2 Read unit cost** – extend detection query with `inventoryItem { unitCost { amount } }`; show Cost column.
   *Done when:* products with a cost show it; products without show "—".
