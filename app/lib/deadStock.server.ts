@@ -13,7 +13,7 @@
  * scope, which Shopify must approve for your app.
  */
 
-type AdminGraphql = (
+export type AdminGraphql = (
 	query: string,
 	options?: { variables?: Record<string, unknown> },
 ) => Promise<Response>;
@@ -83,7 +83,7 @@ const VARIANTS_QUERY = `#graphql
     }
   }`;
 
-async function run<T>(graphql: AdminGraphql, query: string, variables: Record<string, unknown>): Promise<T> {
+export async function run<T>(graphql: AdminGraphql, query: string, variables: Record<string, unknown>): Promise<T> {
 	const res = await graphql(query, { variables });
 	const json = (await res.json()) as { data?: T; errors?: unknown };
 	if (!json.data) {

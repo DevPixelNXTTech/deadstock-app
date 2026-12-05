@@ -94,8 +94,8 @@ model ClearanceItem {
   newPrice               Decimal         @db.Decimal(12, 2)
   unitCost               Decimal?        @db.Decimal(12, 2)
   quantityAtApply        Int
-  status                 String          // ACTIVE | RESTORED_SOLD | REVERTED | SKIPPED
-  skipReason             String?         // NO_COST | BELOW_COST | PRICE_CHANGED_BY_MERCHANT
+  status                 String          // PENDING | ACTIVE | FAILED | RESTORED_SOLD | REVERTED | SKIPPED
+  skipReason             String?         // NO_COST | BELOW_COST | ALREADY_ON_CLEARANCE | NOT_AVAILABLE | ZERO_PRICE | PRICE_CHANGED_BY_MERCHANT | API_ERROR: <message>
   unitsSoldSinceApply    Int             @default(0)   // Phase 2
   revenueSinceApply      Decimal         @default(0) @db.Decimal(12, 2) // Phase 2
   restoredAt             DateTime?
@@ -149,7 +149,7 @@ Each task: **what to build** → **done when** (acceptance test you can do by ha
   *Done when:* tables visible in phpMyAdmin.
 - [x] **P1.2 Read unit cost** – extend detection query with `inventoryItem { unitCost { amount } }`; show Cost column.
   *Done when:* products with a cost show it; products without show "—".
-- [ ] **P1.3 Select + apply** – row checkboxes, discount selector (10/20/30/custom), "Apply clearance" with a confirm modal listing what will change.
+- [x] **P1.3 Select + apply** – row checkboxes, discount selector (10/20/30/custom), "Apply clearance" with a confirm modal listing what will change.
   For each variant: record original price + compare-at → set `compareAtPrice = original price`, `price = discounted`, via `productVariantsBulkUpdate`.
   Below cost or no cost → `SKIPPED` with reason, not changed.
   *Done when:* storefront shows the strike-through sale price; skipped items are listed with a reason.
@@ -240,6 +240,10 @@ Each task: **what to build** → **done when** (acceptance test you can do by ha
 | 2026-12-05 | Clearance by price + compare-at change, not discount codes | Shows sale price everywhere (incl. POS), simple exact revert, no automatic-discount cap |
 | 2026-12-05 | Name not final; dev app = "clearance - local"; Idlo is front-runner | Domain, App Store and trademark checks pending |
 | 2026-12-05 | 60-day max window for now | `read_orders` limit; `read_all_orders` needed later (Phase 5) |
+| 2026-12-05 | Items start `PENDING`, become `ACTIVE` or `FAILED` after the Shopify call | Rule 2 (record first, apply second); failed calls stay visible and revertable |
+| 2026-12-05 | Skip variants already on clearance (`ALREADY_ON_CLEARANCE`) | Discounting twice would overwrite the saved original price and break exact revert |
+| 2026-12-05 | Price equal to cost is allowed; only below cost is skipped | Rule 1 says never *below* cost; margin floor comes in P3.3 |
+| 2026-12-05 | Apply re-reads prices/costs from Shopify; the browser sends only variant IDs | Stale or tampered prices can't be applied |
 
 ## 8. Open questions
 
