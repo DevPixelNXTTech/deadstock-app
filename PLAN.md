@@ -28,8 +28,8 @@ price automatically once an item sells again. We compete on **accuracy** (fewer 
 | Phase | Name | Status |
 |---|---|---|
 | 0 | Foundation | ✅ Done |
-| 1 | Clearance action | 🔄 In progress |
-| 2 | Auto price restore | ⬜ |
+| 1 | Clearance action | ✅ Done |
+| 2 | Auto price restore | ⬜ Next |
 | 3 | Settings | ⬜ |
 | 4 | Scheduled scans + weekly digest | ⬜ |
 | 5 | Smarter detection (differentiator) | ⬜ |
