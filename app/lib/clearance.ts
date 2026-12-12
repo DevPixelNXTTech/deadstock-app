@@ -48,3 +48,45 @@ export function skipReasonFor(opts: {
 	if (discountedCents(opts.priceCents, opts.discountPct) < toCents(opts.unitCost)) return "BELOW_COST";
 	return null;
 }
+
+export type BadgeTone = "neutral" | "info" | "success" | "caution" | "warning" | "critical";
+
+/** ClearanceItem.status → label and badge tone. */
+export const ITEM_STATUS: Record<string, { label: string; tone: BadgeTone }> = {
+	PENDING: { label: "Pending", tone: "caution" },
+	ACTIVE: { label: "On clearance", tone: "success" },
+	FAILED: { label: "Failed", tone: "critical" },
+	SKIPPED: { label: "Skipped", tone: "neutral" },
+	RESTORED_SOLD: { label: "Sold, price restored", tone: "info" },
+	REVERTED: { label: "Reverted", tone: "info" },
+};
+
+/** ClearanceAction.status → label and badge tone. */
+export const ACTION_STATUS: Record<string, { label: string; tone: BadgeTone }> = {
+	APPLIED: { label: "Applied", tone: "success" },
+	PARTIALLY_REVERTED: { label: "Partly reverted", tone: "caution" },
+	REVERTED: { label: "Reverted", tone: "info" },
+	NOTHING_APPLIED: { label: "Nothing applied", tone: "neutral" },
+};
+
+/** Statuses where the price in Shopify was actually changed by this action. */
+export const CHANGED_STATUSES = ["ACTIVE", "RESTORED_SOLD", "REVERTED"];
+
+/**
+ * Status to show for an action. An action where every item was skipped or
+ * failed is stored as APPLIED but changed nothing, so say so.
+ */
+export function actionDisplayStatus(status: string, counts: Record<string, number>) {
+	const changed = CHANGED_STATUSES.reduce((s, k) => s + (counts[k] ?? 0), 0) + (counts.PENDING ?? 0);
+	if (status === "APPLIED" && changed === 0) return "NOTHING_APPLIED";
+	return status;
+}
+
+/** Turns a skipReason value into readable text (API errors keep their message). */
+export function skipReasonText(reason: string | null) {
+	if (!reason) return "";
+	if (reason in SKIP_REASON_LABELS) return SKIP_REASON_LABELS[reason as SkipReason];
+	if (reason.startsWith("API_ERROR:")) return `Shopify error: ${reason.slice("API_ERROR:".length).trim()}`;
+	if (reason === "PRICE_CHANGED_BY_MERCHANT") return "Price was changed in Shopify after clearance";
+	return reason;
+}

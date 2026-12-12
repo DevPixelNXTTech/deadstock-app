@@ -231,6 +231,7 @@ export default function DeadStockPage() {
                 Failed {l.title}: {l.reason}
               </s-text>
             ))}
+            <s-link href={`/app/clearance/${result.actionId}`}>View details in clearance history</s-link>
           </s-stack>
         </s-banner>
       )}

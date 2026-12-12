@@ -244,6 +244,8 @@ Each task: **what to build** → **done when** (acceptance test you can do by ha
 | 2026-12-05 | Skip variants already on clearance (`ALREADY_ON_CLEARANCE`) | Discounting twice would overwrite the saved original price and break exact revert |
 | 2026-12-05 | Price equal to cost is allowed; only below cost is skipped | Rule 1 says never *below* cost; margin floor comes in P3.3 |
 | 2026-12-05 | Apply re-reads prices/costs from Shopify; the browser sends only variant IDs | Stale or tampered prices can't be applied |
+| 2026-12-12 | History shows an action where every item was skipped/failed as "Nothing applied" (stored status stays `APPLIED`) | Merchant sees at a glance that the store wasn't changed; no extra status to migrate |
+| 2026-12-12 | History dates use the shop's time zone (`shop.ianaTimezone`) | Merchants think in store time, not server time |
 
 ## 8. Open questions
 
