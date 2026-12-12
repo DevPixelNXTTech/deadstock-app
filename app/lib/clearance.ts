@@ -9,14 +9,26 @@ export const MAX_DISCOUNT_PCT = 90;
 export const MAX_VARIANTS_PER_ACTION = 250;
 export const PRESET_DISCOUNTS = [10, 20, 30];
 
-export type SkipReason = "NO_COST" | "BELOW_COST" | "ALREADY_ON_CLEARANCE" | "NOT_AVAILABLE" | "ZERO_PRICE";
+export type SkipReason =
+	| "NO_COST"
+	| "BELOW_COST"
+	| "ALREADY_ON_CLEARANCE"
+	| "VARIANT_DELETED"
+	| "PRODUCT_NOT_ACTIVE"
+	| "FIXED_MARKET_PRICE"
+	| "ZERO_PRICE"
+	/** Older rows, from before deleted and inactive were split. */
+	| "NOT_AVAILABLE";
 
 export const SKIP_REASON_LABELS: Record<SkipReason, string> = {
 	NO_COST: "No unit cost set in Shopify",
 	BELOW_COST: "Discounted price would be below cost",
 	ALREADY_ON_CLEARANCE: "Already on clearance",
-	NOT_AVAILABLE: "Variant deleted or product not active",
+	VARIANT_DELETED: "Variant was deleted in Shopify",
+	PRODUCT_NOT_ACTIVE: "Product is archived or draft",
+	FIXED_MARKET_PRICE: "Has a fixed price in a market price list, so the clearance wouldn't show there",
 	ZERO_PRICE: "Price is zero",
+	NOT_AVAILABLE: "Variant deleted or product not active",
 };
 
 /** Work in whole cents so 19.99 * 0.8 doesn't become 15.991999… */
@@ -87,6 +99,10 @@ export function actionDisplayStatus(status: string, counts: Record<string, numbe
 export function skipReasonText(reason: string | null) {
 	if (!reason) return "";
 	if (reason in SKIP_REASON_LABELS) return SKIP_REASON_LABELS[reason as SkipReason];
+	// Stored as "FIXED_MARKET_PRICE: <price list names>".
+	if (reason.startsWith("FIXED_MARKET_PRICE:")) {
+		return `Has a fixed price in ${reason.slice("FIXED_MARKET_PRICE:".length).trim()}, so the clearance wouldn't show there`;
+	}
 	if (reason.startsWith("API_ERROR:")) return `Shopify error: ${reason.slice("API_ERROR:".length).trim()}`;
 	if (reason === "PRICE_CHANGED_BY_MERCHANT") return "Price was changed in Shopify after clearance, so it was left as is";
 	return reason;

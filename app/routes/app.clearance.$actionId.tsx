@@ -27,14 +27,20 @@ export const action = async ({ request, params }: ActionFunctionArgs) => {
 
   // No itemId → revert every live item in the action.
   const itemId = form.get("itemId");
-  const result = await revertClearance(
-    admin.graphql,
-    session.shop,
-    params.actionId ?? "",
-    typeof itemId === "string" && itemId ? [itemId] : undefined,
-  );
-  if (!result) return { error: "Clearance action not found." };
-  return { result };
+  try {
+    const result = await revertClearance(
+      admin.graphql,
+      session.shop,
+      params.actionId ?? "",
+      typeof itemId === "string" && itemId ? [itemId] : undefined,
+    );
+    if (!result) return { error: "Clearance action not found." };
+    return { result };
+  } catch (e) {
+    // Items whose price wasn't restored stay live, so this can simply be retried.
+    console.error("revertClearance failed", e);
+    return { error: `Revert could not finish: ${e instanceof Error ? e.message : String(e)}. Nothing still on clearance was lost; try again.` };
+  }
 };
 
 export default function ClearanceActionPage() {

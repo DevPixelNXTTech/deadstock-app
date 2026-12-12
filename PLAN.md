@@ -95,7 +95,7 @@ model ClearanceItem {
   unitCost               Decimal?        @db.Decimal(12, 2)
   quantityAtApply        Int
   status                 String          // PENDING | ACTIVE | FAILED | RESTORED_SOLD | REVERTED | RELEASED | SKIPPED
-  skipReason             String?         // NO_COST | BELOW_COST | ALREADY_ON_CLEARANCE | NOT_AVAILABLE | ZERO_PRICE | PRICE_CHANGED_BY_MERCHANT | API_ERROR: <message>
+  skipReason             String?         // NO_COST | BELOW_COST | ALREADY_ON_CLEARANCE | VARIANT_DELETED | PRODUCT_NOT_ACTIVE | FIXED_MARKET_PRICE: <lists> | ZERO_PRICE | PRICE_CHANGED_BY_MERCHANT | API_ERROR: <message> (NOT_AVAILABLE on rows before P1.6)
   unitsSoldSinceApply    Int             @default(0)   // Phase 2
   revenueSinceApply      Decimal         @default(0) @db.Decimal(12, 2) // Phase 2
   restoredAt             DateTime?
@@ -158,7 +158,7 @@ Each task: **what to build** → **done when** (acceptance test you can do by ha
 - [x] **P1.5 Revert** – per action and per item; restores exact `originalPrice` and `originalCompareAtPrice` (including null).
   If the merchant changed the price manually since, don't overwrite — mark `PRICE_CHANGED_BY_MERCHANT` and show it.
   *Done when:* apply → revert returns the product to exactly its previous state (check in admin).
-- [ ] **P1.6 Edge cases** – variant deleted, product archived, multi-currency store, API error halfway (partial apply must be recorded and revertable).
+- [x] **P1.6 Edge cases** – variant deleted, product archived, multi-currency store, API error halfway (partial apply must be recorded and revertable).
 
 ### Phase 2 – Auto price restore
 - [ ] **P2.1 Orders webhook** – subscribe to `orders/create`; for each line item whose variant has an `ACTIVE` clearance item, increment `unitsSoldSinceApply` and revenue.
@@ -250,10 +250,14 @@ Each task: **what to build** → **done when** (acceptance test you can do by ha
 | 2026-12-12 | Merchant-edited items become `RELEASED` (+ `PRICE_CHANGED_BY_MERCHANT`), not left `ACTIVE` | The app stops managing that price: no "On clearance" badge, no block on new clearances, and Phase 2 auto-restore won't overwrite it |
 | 2026-12-12 | Deleted variants are closed as `REVERTED` + `NOT_AVAILABLE` on revert | Nothing left to restore; keeps the action from staying open forever |
 | 2026-12-12 | Action status: `PARTIALLY_REVERTED` while any item is live, `REVERTED` when none are; `revertedAt` set once | Status reflects the store; first full revert time is kept |
+| 2026-12-12 | Variants with a **fixed** price in a market price list are skipped (`FIXED_MARKET_PRICE`); percentage-adjusted lists are fine | A base-price change doesn't reach fixed market prices, so the clearance would silently not show there; skipping is the safe v1 |
+| 2026-12-12 | `NOT_AVAILABLE` split into `VARIANT_DELETED` and `PRODUCT_NOT_ACTIVE` | Merchant sees the real reason; old rows keep their label |
+| 2026-12-12 | All Admin API calls retry `THROTTLED` up to 3 times (1s, 2s, 4s) | Large clearances and scans shouldn't fail on Shopify's rate limit |
+| 2026-12-12 | Apply/revert errors return a banner instead of a 500; per-product failures are `FAILED` (nothing changed, Shopify call is all-or-nothing) and not revertable | Partial applies stay recorded and the applied part stays revertable |
 
 ## 8. Open questions
 
 - Final app name (Idlo? Stalo? Clearo?) and domain — dev app currently "clearance - local"
 - Email provider for the digest
 - Should auto-rules be Starter or Growth only?
-- Do we support stores with multiple currencies / markets in v1?
+- Do we support stores with multiple currencies / markets in v1? *(P1.6: percentage price lists work; fixed market prices are skipped. Applying to fixed prices too would need `write_markets` / price list updates.)*

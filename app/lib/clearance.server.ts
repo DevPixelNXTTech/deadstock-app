@@ -13,7 +13,7 @@
  */
 import prisma from "../db.server";
 import { run, type AdminGraphql } from "./deadStock.server";
-import { SKIP_REASON_LABELS, discountedCents, fromCents, skipReasonFor, toCents, type SkipReason } from "./clearance";
+import { discountedCents, fromCents, skipReasonFor, skipReasonText, toCents, type SkipReason } from "./clearance";
 
 /** Item statuses that mean "this variant is currently on clearance". */
 export const LIVE_ITEM_STATUSES = ["PENDING", "ACTIVE"];
@@ -87,6 +87,53 @@ async function updateVariantPrices(graphql: AdminGraphql, productId: string, var
 	}
 }
 
+// ---------------------------------------------------------------------------
+// Markets: fixed prices
+// ---------------------------------------------------------------------------
+
+const PRICE_LISTS_QUERY = `#graphql
+  query ClearancePriceLists {
+    priceLists(first: 50) { nodes { id name currency fixedPricesCount } }
+  }`;
+
+const FIXED_PRICES_QUERY = `#graphql
+  query ClearanceFixedPrices($id: ID!, $query: String!) {
+    priceList(id: $id) {
+      prices(first: 50, originType: FIXED, query: $query) { nodes { variant { id } } }
+    }
+  }`;
+
+/** Variants per `variant_id:` search query; keeps the query string short. */
+const FIXED_PRICE_CHUNK = 50;
+
+/**
+ * Variants that have a fixed price in a market price list, mapped to the
+ * lists' names, e.g. "Canada (CAD)". Lowering the base price doesn't change a
+ * fixed price, so the clearance wouldn't show in that market.
+ * Costs one small query when the store has no fixed prices (most stores).
+ */
+export async function findFixedMarketPrices(graphql: AdminGraphql, variantIds: string[]) {
+	const result = new Map<string, string[]>();
+	if (variantIds.length === 0) return result;
+
+	type ListsData = { priceLists: { nodes: { id: string; name: string; currency: string; fixedPricesCount: number }[] } };
+	const lists = (await run<ListsData>(graphql, PRICE_LISTS_QUERY, {})).priceLists.nodes.filter((l) => l.fixedPricesCount > 0);
+
+	for (const list of lists) {
+		for (let i = 0; i < variantIds.length; i += FIXED_PRICE_CHUNK) {
+			const chunk = variantIds.slice(i, i + FIXED_PRICE_CHUNK);
+			const query = chunk.map((id) => `variant_id:${id.split("/").pop()}`).join(" OR ");
+			type PricesData = { priceList: { prices: { nodes: { variant: { id: string } | null }[] } } | null };
+			const data = await run<PricesData>(graphql, FIXED_PRICES_QUERY, { id: list.id, query });
+			for (const p of data.priceList?.prices.nodes ?? []) {
+				if (!p.variant) continue;
+				result.set(p.variant.id, [...(result.get(p.variant.id) ?? []), `${list.name} (${list.currency})`]);
+			}
+		}
+	}
+	return result;
+}
+
 function displayTitle(v: VariantNode) {
 	return v.title === "Default Title" ? v.product.title : `${v.product.title} – ${v.title}`;
 }
@@ -110,6 +157,9 @@ export async function applyClearance(
 	});
 	const alreadyLive = new Set(live.map((i) => i.variantId));
 
+	const activeIds = [...byId.values()].filter((v) => v.product.status === "ACTIVE").map((v) => v.id);
+	const fixedMarketPrices = await findFixedMarketPrices(graphql, activeIds);
+
 	// 2. Decide what happens to each variant.
 	type Planned = {
 		variantId: string;
@@ -120,11 +170,13 @@ export async function applyClearance(
 		newPrice: string | null;
 		unitCost: string | null;
 		quantityAtApply: number;
-		skipReason: SkipReason | null;
+		/** A SkipReason, or "FIXED_MARKET_PRICE: <lists>". */
+		skipReason: string | null;
 	};
 	const planned: Planned[] = variantIds.map((variantId) => {
 		const v = byId.get(variantId);
 		if (!v || v.product.status !== "ACTIVE") {
+			const reason: SkipReason = v ? "PRODUCT_NOT_ACTIVE" : "VARIANT_DELETED";
 			return {
 				variantId,
 				productId: v?.product.id ?? "",
@@ -134,19 +186,21 @@ export async function applyClearance(
 				newPrice: null,
 				unitCost: null,
 				quantityAtApply: v?.inventoryQuantity ?? 0,
-				skipReason: "NOT_AVAILABLE",
+				skipReason: reason,
 			};
 		}
 
 		const priceCents = toCents(v.price);
 		const costAmount = v.inventoryItem?.unitCost?.amount ?? null;
 		const newCents = discountedCents(priceCents, discountPct);
-		const skipReason = skipReasonFor({
-			priceCents,
-			unitCost: costAmount,
-			discountPct,
-			onClearance: alreadyLive.has(variantId),
-		});
+		const fixedIn = fixedMarketPrices.get(variantId);
+		const skipReason =
+			skipReasonFor({
+				priceCents,
+				unitCost: costAmount,
+				discountPct,
+				onClearance: alreadyLive.has(variantId),
+			}) ?? (fixedIn ? `FIXED_MARKET_PRICE: ${fixedIn.join(", ")}`.slice(0, 191) : null);
 
 		return {
 			variantId,
@@ -223,7 +277,7 @@ export async function applyClearance(
 			originalPrice: p.originalPrice,
 			newPrice: p.newPrice,
 			unitCost: p.unitCost,
-			reason: SKIP_REASON_LABELS[p.skipReason as SkipReason],
+			reason: skipReasonText(p.skipReason),
 		}));
 
 	return { actionId: action.id, discountPct, applied, skipped, failed };
@@ -258,7 +312,7 @@ const sameMoney = (a: string | null, b: string | null) =>
  *  - already the original price/compare-at → nothing to change (REVERTED)
  *  - anything else (merchant edited it)    → leave it alone (RELEASED,
  *    PRICE_CHANGED_BY_MERCHANT) so we never overwrite the merchant's change
- *  - variant deleted                       → nothing to restore (REVERTED, NOT_AVAILABLE)
+ *  - variant deleted                       → nothing to restore (REVERTED, VARIANT_DELETED)
  *
  * @param itemIds revert only these items; omit to revert the whole action.
  */
@@ -304,7 +358,7 @@ export async function revertClearance(
 		if (!v) {
 			await prisma.clearanceItem.update({
 				where: { id: item.id },
-				data: { status: "REVERTED", skipReason: "NOT_AVAILABLE", restoredAt: now },
+				data: { status: "REVERTED", skipReason: "VARIANT_DELETED", restoredAt: now },
 			});
 			result.reverted.push({ itemId: item.id, title: item.title, reason: "Variant no longer exists" });
 			continue;

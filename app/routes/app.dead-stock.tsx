@@ -60,8 +60,15 @@ export const action = async ({ request }: ActionFunctionArgs) => {
     return { error: `Select at most ${MAX_VARIANTS_PER_ACTION} variants at a time.` };
   }
 
-  const result = await applyClearance(admin.graphql, session.shop, variantIds, discountPct);
-  return { result };
+  try {
+    const result = await applyClearance(admin.graphql, session.shop, variantIds, discountPct);
+    return { result };
+  } catch (e) {
+    // Fails before any price changes only if the first Shopify read or the
+    // database write fails; per-product errors are returned in `result.failed`.
+    console.error("applyClearance failed", e);
+    return { error: `Clearance could not be applied: ${e instanceof Error ? e.message : String(e)}` };
+  }
 };
 
 function money(value: number, currency: string) {
@@ -362,7 +369,10 @@ export default function DeadStockPage() {
               ))}
             </s-stack>
           )}
-          <s-paragraph>Original prices are saved first, so this change can be reverted exactly.</s-paragraph>
+          <s-paragraph>
+            Original prices are saved first, so this change can be reverted exactly. Prices are re-checked in Shopify
+            when you apply; variants with a fixed price in a market price list are skipped.
+          </s-paragraph>
         </s-stack>
         <s-button
           slot="primary-action"

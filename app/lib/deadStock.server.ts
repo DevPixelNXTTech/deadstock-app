@@ -83,13 +83,34 @@ const VARIANTS_QUERY = `#graphql
     }
   }`;
 
+const MAX_THROTTLE_RETRIES = 3;
+
+const isThrottled = (message: string) => /THROTTLED|Throttled/.test(message);
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/**
+ * Run one Admin GraphQL request and return `data`. Throws on GraphQL errors.
+ * Throttled requests (Shopify's leaky-bucket rate limit) are retried up to
+ * three times, waiting 1s, 2s, then 4s.
+ */
 export async function run<T>(graphql: AdminGraphql, query: string, variables: Record<string, unknown>): Promise<T> {
-	const res = await graphql(query, { variables });
-	const json = (await res.json()) as { data?: T; errors?: unknown };
-	if (!json.data) {
-		throw new Error(`Shopify GraphQL error: ${JSON.stringify(json.errors)}`);
+	for (let attempt = 0; ; attempt++) {
+		let message: string;
+		try {
+			const res = await graphql(query, { variables });
+			const json = (await res.json()) as { data?: T | null; errors?: unknown };
+			if (json.data) return json.data;
+			message = `Shopify GraphQL error: ${JSON.stringify(json.errors)}`;
+		} catch (e) {
+			// Network failures, and errors the Shopify client throws instead of returning.
+			message = `Shopify request failed: ${e instanceof Error ? e.message : String(e)}`;
+		}
+		if (isThrottled(message) && attempt < MAX_THROTTLE_RETRIES) {
+			await sleep(1000 * 2 ** attempt);
+			continue;
+		}
+		throw new Error(message);
 	}
-	return json.data;
 }
 
 /** Collect the IDs of every variant sold since `sinceIso`. */
