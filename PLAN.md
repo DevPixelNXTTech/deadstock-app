@@ -153,7 +153,7 @@ Each task: **what to build** → **done when** (acceptance test you can do by ha
   For each variant: record original price + compare-at → set `compareAtPrice = original price`, `price = discounted`, via `productVariantsBulkUpdate`.
   Below cost or no cost → `SKIPPED` with reason, not changed.
   *Done when:* storefront shows the strike-through sale price; skipped items are listed with a reason.
-- [ ] **P1.4 Clearance history page** – list actions (date, items, discount, status) and items per action.
+- [x] **P1.4 Clearance history page** – list actions (date, items, discount, status) and items per action.
   *Done when:* every applied action appears with correct counts.
 - [ ] **P1.5 Revert** – per action and per item; restores exact `originalPrice` and `originalCompareAtPrice` (including null).
   If the merchant changed the price manually since, don't overwrite — mark `PRICE_CHANGED_BY_MERCHANT` and show it.
