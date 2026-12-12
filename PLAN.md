@@ -94,7 +94,7 @@ model ClearanceItem {
   newPrice               Decimal         @db.Decimal(12, 2)
   unitCost               Decimal?        @db.Decimal(12, 2)
   quantityAtApply        Int
-  status                 String          // PENDING | ACTIVE | FAILED | RESTORED_SOLD | REVERTED | SKIPPED
+  status                 String          // PENDING | ACTIVE | FAILED | RESTORED_SOLD | REVERTED | RELEASED | SKIPPED
   skipReason             String?         // NO_COST | BELOW_COST | ALREADY_ON_CLEARANCE | NOT_AVAILABLE | ZERO_PRICE | PRICE_CHANGED_BY_MERCHANT | API_ERROR: <message>
   unitsSoldSinceApply    Int             @default(0)   // Phase 2
   revenueSinceApply      Decimal         @default(0) @db.Decimal(12, 2) // Phase 2
@@ -155,7 +155,7 @@ Each task: **what to build** → **done when** (acceptance test you can do by ha
   *Done when:* storefront shows the strike-through sale price; skipped items are listed with a reason.
 - [x] **P1.4 Clearance history page** – list actions (date, items, discount, status) and items per action.
   *Done when:* every applied action appears with correct counts.
-- [ ] **P1.5 Revert** – per action and per item; restores exact `originalPrice` and `originalCompareAtPrice` (including null).
+- [x] **P1.5 Revert** – per action and per item; restores exact `originalPrice` and `originalCompareAtPrice` (including null).
   If the merchant changed the price manually since, don't overwrite — mark `PRICE_CHANGED_BY_MERCHANT` and show it.
   *Done when:* apply → revert returns the product to exactly its previous state (check in admin).
 - [ ] **P1.6 Edge cases** – variant deleted, product archived, multi-currency store, API error halfway (partial apply must be recorded and revertable).
@@ -246,6 +246,10 @@ Each task: **what to build** → **done when** (acceptance test you can do by ha
 | 2026-12-05 | Apply re-reads prices/costs from Shopify; the browser sends only variant IDs | Stale or tampered prices can't be applied |
 | 2026-12-12 | History shows an action where every item was skipped/failed as "Nothing applied" (stored status stays `APPLIED`) | Merchant sees at a glance that the store wasn't changed; no extra status to migrate |
 | 2026-12-12 | History dates use the shop's time zone (`shop.ianaTimezone`) | Merchants think in store time, not server time |
+| 2026-12-12 | Revert re-reads the current price; restores only if it is still the clearance price/compare-at | Never overwrite a price the merchant changed by hand (rule 2) |
+| 2026-12-12 | Merchant-edited items become `RELEASED` (+ `PRICE_CHANGED_BY_MERCHANT`), not left `ACTIVE` | The app stops managing that price: no "On clearance" badge, no block on new clearances, and Phase 2 auto-restore won't overwrite it |
+| 2026-12-12 | Deleted variants are closed as `REVERTED` + `NOT_AVAILABLE` on revert | Nothing left to restore; keeps the action from staying open forever |
+| 2026-12-12 | Action status: `PARTIALLY_REVERTED` while any item is live, `REVERTED` when none are; `revertedAt` set once | Status reflects the store; first full revert time is kept |
 
 ## 8. Open questions
 

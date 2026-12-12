@@ -68,6 +68,25 @@ type VariantNode = {
 	product: { id: string; title: string; status: string };
 };
 
+type PriceUpdate = { id: string; price: string; compareAtPrice: string | null };
+
+/**
+ * Set price and compare-at for variants of one product. Returns an error
+ * message, or null on success. The call is all-or-nothing per product.
+ */
+async function updateVariantPrices(graphql: AdminGraphql, productId: string, variants: PriceUpdate[]) {
+	try {
+		type MutationData = {
+			productVariantsBulkUpdate: { userErrors: { field: string[] | null; message: string }[] };
+		};
+		const res = await run<MutationData>(graphql, BULK_UPDATE_MUTATION, { productId, variants });
+		const userErrors = res.productVariantsBulkUpdate.userErrors;
+		return userErrors.length > 0 ? userErrors.map((e) => e.message).join("; ") : null;
+	} catch (e) {
+		return e instanceof Error ? e.message : String(e);
+	}
+}
+
 function displayTitle(v: VariantNode) {
 	return v.title === "Default Title" ? v.product.title : `${v.product.title} – ${v.title}`;
 }
@@ -178,20 +197,11 @@ export async function applyClearance(
 
 	for (const [productId, items] of byProduct) {
 		const ids = items.map((i) => i.variantId);
-		let error: string | null = null;
-		try {
-			type MutationData = {
-				productVariantsBulkUpdate: { userErrors: { field: string[] | null; message: string }[] };
-			};
-			const res = await run<MutationData>(graphql, BULK_UPDATE_MUTATION, {
-				productId,
-				variants: items.map((i) => ({ id: i.variantId, price: i.newPrice, compareAtPrice: i.originalPrice })),
-			});
-			const userErrors = res.productVariantsBulkUpdate.userErrors;
-			if (userErrors.length > 0) error = userErrors.map((e) => e.message).join("; ");
-		} catch (e) {
-			error = e instanceof Error ? e.message : String(e);
-		}
+		const error = await updateVariantPrices(
+			graphql,
+			productId,
+			items.map((i) => ({ id: i.variantId, price: i.newPrice!, compareAtPrice: i.originalPrice })),
+		);
 
 		await prisma.clearanceItem.updateMany({
 			where: { actionId: action.id, variantId: { in: ids } },
@@ -217,4 +227,153 @@ export async function applyClearance(
 		}));
 
 	return { actionId: action.id, discountPct, applied, skipped, failed };
+}
+
+// ---------------------------------------------------------------------------
+// Revert (P1.5)
+// ---------------------------------------------------------------------------
+
+export interface RevertLine {
+	itemId: string;
+	title: string;
+	reason?: string;
+}
+
+export interface RevertResult {
+	reverted: RevertLine[];
+	/** Price was changed in Shopify after clearance: left alone, no longer tracked. */
+	released: RevertLine[];
+	failed: RevertLine[];
+}
+
+const sameMoney = (a: string | null, b: string | null) =>
+	a == null || b == null ? a == null && b == null : toCents(a) === toCents(b);
+
+/**
+ * Put clearance items back to their exact original price and compare-at.
+ *
+ * For each live item (ACTIVE or PENDING) the current price in Shopify decides
+ * what happens:
+ *  - still the clearance price/compare-at  → restore the originals (REVERTED)
+ *  - already the original price/compare-at → nothing to change (REVERTED)
+ *  - anything else (merchant edited it)    → leave it alone (RELEASED,
+ *    PRICE_CHANGED_BY_MERCHANT) so we never overwrite the merchant's change
+ *  - variant deleted                       → nothing to restore (REVERTED, NOT_AVAILABLE)
+ *
+ * @param itemIds revert only these items; omit to revert the whole action.
+ */
+export async function revertClearance(
+	graphql: AdminGraphql,
+	shop: string,
+	actionId: string,
+	itemIds?: string[],
+): Promise<RevertResult | null> {
+	const action = await prisma.clearanceAction.findFirst({ where: { id: actionId, shop }, select: { id: true } });
+	if (!action) return null;
+
+	const items = await prisma.clearanceItem.findMany({
+		where: {
+			actionId,
+			shop,
+			status: { in: LIVE_ITEM_STATUSES },
+			...(itemIds ? { id: { in: itemIds } } : {}),
+		},
+	});
+
+	const result: RevertResult = { reverted: [], released: [], failed: [] };
+	if (items.length === 0) {
+		await refreshActionStatus(actionId);
+		return result;
+	}
+
+	const data = await run<{ nodes: (VariantNode | null)[] }>(graphql, VARIANTS_BY_ID_QUERY, {
+		ids: items.map((i) => i.variantId),
+	});
+	const current = new Map<string, VariantNode>();
+	for (const node of data.nodes) if (node?.id) current.set(node.id, node);
+
+	const now = new Date();
+	const toRestore = new Map<string, { itemId: string; title: string; update: PriceUpdate }[]>();
+
+	for (const item of items) {
+		const v = current.get(item.variantId);
+		const originalPrice = item.originalPrice.toFixed(2);
+		const originalCompareAt = item.originalCompareAtPrice?.toFixed(2) ?? null;
+		const clearancePrice = item.newPrice.toFixed(2);
+
+		if (!v) {
+			await prisma.clearanceItem.update({
+				where: { id: item.id },
+				data: { status: "REVERTED", skipReason: "NOT_AVAILABLE", restoredAt: now },
+			});
+			result.reverted.push({ itemId: item.id, title: item.title, reason: "Variant no longer exists" });
+			continue;
+		}
+
+		const stillOnClearance = sameMoney(v.price, clearancePrice) && sameMoney(v.compareAtPrice, originalPrice);
+		const alreadyOriginal = sameMoney(v.price, originalPrice) && sameMoney(v.compareAtPrice, originalCompareAt);
+
+		if (alreadyOriginal) {
+			await prisma.clearanceItem.update({ where: { id: item.id }, data: { status: "REVERTED", restoredAt: now } });
+			result.reverted.push({ itemId: item.id, title: item.title });
+		} else if (stillOnClearance) {
+			const list = toRestore.get(item.productId) ?? [];
+			list.push({
+				itemId: item.id,
+				title: item.title,
+				update: { id: item.variantId, price: originalPrice, compareAtPrice: originalCompareAt },
+			});
+			toRestore.set(item.productId, list);
+		} else {
+			await prisma.clearanceItem.update({
+				where: { id: item.id },
+				data: { status: "RELEASED", skipReason: "PRICE_CHANGED_BY_MERCHANT" },
+			});
+			result.released.push({
+				itemId: item.id,
+				title: item.title,
+				reason: `Now ${v.price}${v.compareAtPrice ? ` (compare-at ${v.compareAtPrice})` : ""}; left unchanged`,
+			});
+		}
+	}
+
+	// One productVariantsBulkUpdate call per product.
+	for (const [productId, list] of toRestore) {
+		const error = await updateVariantPrices(
+			graphql,
+			productId,
+			list.map((l) => l.update),
+		);
+		if (error) {
+			// Prices weren't changed, so the items stay live and can be retried.
+			for (const l of list) result.failed.push({ itemId: l.itemId, title: l.title, reason: error });
+			continue;
+		}
+		await prisma.clearanceItem.updateMany({
+			where: { id: { in: list.map((l) => l.itemId) } },
+			data: { status: "REVERTED", restoredAt: now },
+		});
+		for (const l of list) result.reverted.push({ itemId: l.itemId, title: l.title });
+	}
+
+	await refreshActionStatus(actionId);
+	return result;
+}
+
+/**
+ * APPLIED while every changed item is still live, REVERTED once none are,
+ * PARTIALLY_REVERTED in between.
+ */
+async function refreshActionStatus(actionId: string) {
+	const items = await prisma.clearanceItem.findMany({ where: { actionId }, select: { status: true } });
+	const live = items.filter((i) => LIVE_ITEM_STATUSES.includes(i.status)).length;
+	const closed = items.filter((i) => i.status === "REVERTED" || i.status === "RELEASED").length;
+	if (closed === 0) return;
+
+	const status = live === 0 ? "REVERTED" : "PARTIALLY_REVERTED";
+	// Only write on a change, so revertedAt keeps the time it was first fully reverted.
+	await prisma.clearanceAction.updateMany({
+		where: { id: actionId, status: { not: status } },
+		data: status === "REVERTED" ? { status, revertedAt: new Date() } : { status },
+	});
 }

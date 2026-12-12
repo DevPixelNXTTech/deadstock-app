@@ -3,7 +3,7 @@ import { useLoaderData } from "react-router";
 import { boundary } from "@shopify/shopify-app-react-router/server";
 import { authenticate } from "../shopify.server";
 import { getShopInfo, listActions } from "../lib/clearanceHistory.server";
-import { ACTION_STATUS, actionDisplayStatus } from "../lib/clearance";
+import { ACTION_STATUS, CHANGED_STATUSES, actionDisplayStatus } from "../lib/clearance";
 
 export const loader = async ({ request }: LoaderFunctionArgs) => {
   const { admin, session } = await authenticate.admin(request);
@@ -16,7 +16,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
 
 /** "3 changed · 2 skipped · 1 failed" for one action. */
 function countsText(counts: Record<string, number>) {
-  const changed = (counts.ACTIVE ?? 0) + (counts.RESTORED_SOLD ?? 0) + (counts.REVERTED ?? 0);
+  const changed = CHANGED_STATUSES.reduce((s, k) => s + (counts[k] ?? 0), 0);
   const parts = [`${changed} changed`];
   if (counts.SKIPPED) parts.push(`${counts.SKIPPED} skipped`);
   if (counts.FAILED) parts.push(`${counts.FAILED} failed`);

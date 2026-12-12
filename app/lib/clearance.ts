@@ -59,6 +59,7 @@ export const ITEM_STATUS: Record<string, { label: string; tone: BadgeTone }> = {
 	SKIPPED: { label: "Skipped", tone: "neutral" },
 	RESTORED_SOLD: { label: "Sold, price restored", tone: "info" },
 	REVERTED: { label: "Reverted", tone: "info" },
+	RELEASED: { label: "Price changed in Shopify", tone: "warning" },
 };
 
 /** ClearanceAction.status → label and badge tone. */
@@ -70,7 +71,7 @@ export const ACTION_STATUS: Record<string, { label: string; tone: BadgeTone }> =
 };
 
 /** Statuses where the price in Shopify was actually changed by this action. */
-export const CHANGED_STATUSES = ["ACTIVE", "RESTORED_SOLD", "REVERTED"];
+export const CHANGED_STATUSES = ["ACTIVE", "RESTORED_SOLD", "REVERTED", "RELEASED"];
 
 /**
  * Status to show for an action. An action where every item was skipped or
@@ -87,6 +88,6 @@ export function skipReasonText(reason: string | null) {
 	if (!reason) return "";
 	if (reason in SKIP_REASON_LABELS) return SKIP_REASON_LABELS[reason as SkipReason];
 	if (reason.startsWith("API_ERROR:")) return `Shopify error: ${reason.slice("API_ERROR:".length).trim()}`;
-	if (reason === "PRICE_CHANGED_BY_MERCHANT") return "Price was changed in Shopify after clearance";
+	if (reason === "PRICE_CHANGED_BY_MERCHANT") return "Price was changed in Shopify after clearance, so it was left as is";
 	return reason;
 }
