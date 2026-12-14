@@ -11,6 +11,7 @@
  *
  * Only order and line-item fields are used; no customer data is read or stored.
  */
+import { Prisma } from "@prisma/client";
 import prisma from "../db.server";
 import type { AdminGraphql } from "./deadStock.server";
 import { revertClearance, type RevertLine } from "./clearance.server";
@@ -81,22 +82,41 @@ export async function recordOrderSales(shop: string, order: OrderPayload): Promi
 	for (const item of items) {
 		const sale = byVariant.get(item.variantId)!;
 		const revenue = (sale.cents / 100).toFixed(2);
-		const updated = await prisma.clearanceItem.update({
-			where: { id: item.id },
-			data: {
-				unitsSoldSinceApply: { increment: sale.units },
-				revenueSinceApply: { increment: revenue },
-			},
-			select: { unitsSoldSinceApply: true },
-		});
-		recorded.push({
-			itemId: item.id,
-			actionId: item.actionId,
-			variantId: item.variantId,
-			units: sale.units,
-			revenue,
-			totalUnits: updated.unitsSoldSinceApply,
-		});
+		try {
+			// Sale row and item counters change together (like DB::transaction in Laravel).
+			const [, updated] = await prisma.$transaction([
+				prisma.clearanceSale.create({
+					data: {
+						shop,
+						itemId: item.id,
+						orderId: String(order.id),
+						units: sale.units,
+						revenue,
+						orderedAt,
+					},
+				}),
+				prisma.clearanceItem.update({
+					where: { id: item.id },
+					data: {
+						unitsSoldSinceApply: { increment: sale.units },
+						revenueSinceApply: { increment: revenue },
+					},
+					select: { unitsSoldSinceApply: true },
+				}),
+			]);
+			recorded.push({
+				itemId: item.id,
+				actionId: item.actionId,
+				variantId: item.variantId,
+				units: sale.units,
+				revenue,
+				totalUnits: updated.unitsSoldSinceApply,
+			});
+		} catch (error) {
+			// Unique (itemId, orderId): this order was already counted (webhook replay).
+			if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") continue;
+			throw error;
+		}
 	}
 	return recorded;
 }

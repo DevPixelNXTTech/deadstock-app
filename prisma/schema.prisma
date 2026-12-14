@@ -14,21 +14,21 @@ datasource db {
 }
 
 model Session {
-  id            String    @id
-  shop          String
-  state         String
-  isOnline      Boolean   @default(false)
-  scope         String?   @db.Text
-  expires       DateTime?
-  accessToken   String    @db.Text
-  userId        BigInt?
-  firstName     String?
-  lastName      String?
-  email         String?
-  accountOwner  Boolean   @default(false)
-  locale        String?
-  collaborator  Boolean?  @default(false)
-  emailVerified Boolean?  @default(false)
+  id                  String    @id
+  shop                String
+  state               String
+  isOnline            Boolean   @default(false)
+  scope               String?   @db.Text
+  expires             DateTime?
+  accessToken         String    @db.Text
+  userId              BigInt?
+  firstName           String?
+  lastName            String?
+  email               String?
+  accountOwner        Boolean   @default(false)
+  locale              String?
+  collaborator        Boolean?  @default(false)
+  emailVerified       Boolean?  @default(false)
   refreshToken        String?   @db.Text
   refreshTokenExpires DateTime?
 
@@ -68,6 +68,7 @@ model ClearanceItem {
   unitsSoldSinceApply    Int             @default(0) // Phase 2
   revenueSinceApply      Decimal         @default(0) @db.Decimal(12, 2) // Phase 2
   restoredAt             DateTime?
+  sales                  ClearanceSale[]
 
   @@index([shop, variantId, status])
 }
@@ -86,4 +87,22 @@ model ShopSettings {
   digestEnabled       Boolean  @default(true)
   onboardingDone      Boolean  @default(false)
   updatedAt           DateTime @updatedAt
+}
+
+/// One sale of a cleared item: one row per order × clearance item (P2.3).
+/// Gives "cash recovered" by date; the unique key stops a replayed webhook
+/// from counting the same order twice.
+model ClearanceSale {
+  id        String        @id @default(cuid())
+  shop      String
+  itemId    String
+  item      ClearanceItem @relation(fields: [itemId], references: [id], onDelete: Cascade)
+  orderId   String // Shopify order ID (numeric, as in the webhook payload)
+  units     Int
+  revenue   Decimal       @db.Decimal(12, 2) // shop currency
+  orderedAt DateTime
+  createdAt DateTime      @default(now())
+
+  @@unique([itemId, orderId])
+  @@index([shop, orderedAt])
 }

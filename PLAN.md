@@ -165,7 +165,7 @@ Each task: **what to build** → **done when** (acceptance test you can do by ha
   Note: order webhooks touch **protected customer data** — request access in the Partner Dashboard (App setup → API access → Protected customer data). Only order/line-item fields are needed, no customer fields.
 - [x] **P2.2 Restore rule** – when `unitsSoldSinceApply >= restoreAfterSales`, restore original price/compare-at and mark `RESTORED_SOLD`.
   *Done when:* a test order on a cleared product restores its price within a minute.
-- [ ] **P2.3 Cash recovered** – dashboard card: units sold and revenue from cleared items (all time / last 30 days).
+- [x] **P2.3 Cash recovered** – dashboard card: units sold and revenue from cleared items (all time / last 30 days).
 - [ ] **P2.4 Idempotency** – webhook retries must not double count (store processed order IDs or use the webhook ID).
 
 ### Phase 3 – Settings
@@ -262,6 +262,10 @@ Each task: **what to build** → **done when** (acceptance test you can do by ha
 | 2026-12-14 | Auto restore reuses the revert path with outcome `RESTORED_SOLD` | Same safety: re-reads the price, never overwrites a merchant edit (→ `RELEASED`) |
 | 2026-12-14 | Action status `CLOSED` ("Finished") when nothing is live and at least one item sold; `PARTIALLY_REVERTED` label is now "Partly restored" | "Reverted" would wrongly suggest the merchant undid it |
 | 2026-12-14 | Restore runs inside the webhook; errors are logged and the webhook still returns 200 | A 5xx makes Shopify retry and double count (until P2.4); the item stays `ACTIVE`, so the next sale or a manual revert restores it |
+| 2026-12-14 | New `ClearanceSale` table: one row per order × cleared item, with order date | "Last 30 days" needs dates; the item counters only hold running totals. Existing counted sales are backfilled by the migration |
+| 2026-12-14 | Unique key (`itemId`, `orderId`) on `ClearanceSale`; a duplicate insert skips the sale | A replayed orders/create webhook can't double count. This is the core of P2.4 |
+| 2026-12-14 | Home page replaced by "Overview" with the Cash recovered card (template product demo removed) | First thing a merchant sees is proof of value |
+| 2026-12-14 | Cash recovered = revenue after line discounts while on clearance, shop currency, counted by order date | Matches what the merchant actually received for those items |
 
 ## 8. Open questions
 
