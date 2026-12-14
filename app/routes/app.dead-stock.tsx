@@ -7,6 +7,8 @@ import { authenticate } from "../shopify.server";
 import prisma from "../db.server";
 import { findDeadStock } from "../lib/deadStock.server";
 import { LIVE_ITEM_STATUSES, applyClearance } from "../lib/clearance.server";
+import { getSettingsValues } from "../lib/settings.server";
+import { ALLOWED_WINDOWS } from "../lib/settings";
 import {
   MAX_DISCOUNT_PCT,
   MAX_VARIANTS_PER_ACTION,
@@ -19,15 +21,14 @@ import {
   toCents,
 } from "../lib/clearance";
 
-// read_orders only gives access to the last 60 days of orders.
-const ALLOWED_WINDOWS = [30, 45, 60];
 const MODAL_ID = "apply-clearance-modal";
 
 export const loader = async ({ request }: LoaderFunctionArgs) => {
   const { admin, session } = await authenticate.admin(request);
   const url = new URL(request.url);
+  const settings = await getSettingsValues(session.shop);
   const requested = Number(url.searchParams.get("days"));
-  const windowDays = ALLOWED_WINDOWS.includes(requested) ? requested : 60;
+  const windowDays = (ALLOWED_WINDOWS as readonly number[]).includes(requested) ? requested : settings.windowDays;
 
   // Useful on a fresh dev store, where every product is newer than the window.
   const includeNew = url.searchParams.get("includeNew") === "1";
@@ -40,7 +41,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
   });
   const onClearanceIds = [...new Set(live.map((i) => i.variantId))];
 
-  return { report, shop, includeNew, onClearanceIds };
+  return { report, shop, includeNew, onClearanceIds, defaultDiscountPct: settings.defaultDiscountPct };
 };
 
 export const action = async ({ request }: ActionFunctionArgs) => {
@@ -78,7 +79,7 @@ function money(value: number, currency: string) {
 type CheckboxLike = HTMLElement & { checked: boolean; value: string };
 
 export default function DeadStockPage() {
-  const { report, shop, includeNew, onClearanceIds } = useLoaderData<typeof loader>();
+  const { report, shop, includeNew, onClearanceIds, defaultDiscountPct } = useLoaderData<typeof loader>();
   const fetcher = useFetcher<typeof action>();
   const shopify = useAppBridge();
   const storeHandle = shop.replace(".myshopify.com", "");
@@ -87,8 +88,11 @@ export default function DeadStockPage() {
 
   const onClearance = useMemo(() => new Set(onClearanceIds), [onClearanceIds]);
   const [selected, setSelected] = useState<Set<string>>(new Set());
-  const [discountPct, setDiscountPct] = useState(20);
-  const [customPct, setCustomPct] = useState("");
+  // Start from the discount in Settings; a non-preset value shows in the custom field.
+  const [discountPct, setDiscountPct] = useState(defaultDiscountPct);
+  const [customPct, setCustomPct] = useState(
+    PRESET_DISCOUNTS.includes(defaultDiscountPct) ? "" : String(defaultDiscountPct),
+  );
   const tableRef = useRef<HTMLDivElement>(null);
   const customRef = useRef<HTMLDivElement>(null);
 
@@ -265,6 +269,7 @@ export default function DeadStockPage() {
             <div ref={customRef}>
               <s-number-field
                 label="Custom %"
+                defaultValue={customPct}
                 min={MIN_DISCOUNT_PCT}
                 max={MAX_DISCOUNT_PCT}
                 step={1}

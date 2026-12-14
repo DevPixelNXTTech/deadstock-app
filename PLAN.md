@@ -169,7 +169,7 @@ Each task: **what to build** → **done when** (acceptance test you can do by ha
 - [x] **P2.4 Idempotency** – webhook retries must not double count (store processed order IDs or use the webhook ID).
 
 ### Phase 3 – Settings
-- [ ] **P3.1 Settings page** for every `ShopSettings` field, with validation.
+- [x] **P3.1 Settings page** for every `ShopSettings` field, with validation.
 - [ ] **P3.2 Exclusions** – by tag and collection, applied in detection.
 - [ ] **P3.3 Margin floor** – `minMarginPct` used by apply.
 - [ ] **P3.4 Onboarding** – first-run screen: explain, set window and discount, require "I approve" before any change.
@@ -269,6 +269,12 @@ Each task: **what to build** → **done when** (acceptance test you can do by ha
 | 2026-12-14 | Idempotency by order (unique `itemId` + `orderId`), not by webhook ID | Shopify can deliver the same order under a new webhook ID; the order is what must count once. Resolves the earlier "replays can double count" note |
 | 2026-12-14 | Sale transaction retried up to 3 times on MySQL deadlock (P2034) | Parallel deliveries of one order deadlock on the unique key in InnoDB; the retry sees the duplicate and skips |
 | 2026-12-14 | A replayed order still checks the item for auto restore | If the first delivery counted the sale but failed before restoring, the retry finishes the job |
+| 2026-12-14 | Settings page shows every field now; excluded tags/collections, margin floor and the email take effect in P3.2, P3.3 and P4.3 | One page to build and test; the dev app isn't public yet |
+| 2026-12-14 | Explicit App Bridge `SaveBar`, with unsaved changes counted from edits (not `data-save-bar`) | `data-save-bar` hides the bar on submit even when validation fails, leaving unsaved edits with no Save button |
+| 2026-12-14 | Validation in one shared `validateSettings()`; the server always re-validates | Like a Laravel FormRequest; the browser can't save bad values |
+| 2026-12-14 | Excluded collections picked with the App Bridge resource picker, stored as GIDs; titles read live from Shopify | Renamed collections show their current name; deleted ones drop out |
+| 2026-12-14 | Dead stock page opens with the saved window and discount (a `?days=` link still overrides) | Settings decide the starting point, the merchant can still change it per visit |
+| 2026-12-14 | `onboardingDone` isn't on the settings page | It's set by onboarding (P3.4), not by the merchant |
 
 ## 8. Open questions
 
