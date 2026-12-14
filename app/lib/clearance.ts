@@ -12,6 +12,7 @@ export const PRESET_DISCOUNTS = [10, 20, 30];
 export type SkipReason =
 	| "NO_COST"
 	| "BELOW_COST"
+	| "BELOW_MARGIN"
 	| "ALREADY_ON_CLEARANCE"
 	| "VARIANT_DELETED"
 	| "PRODUCT_NOT_ACTIVE"
@@ -23,6 +24,7 @@ export type SkipReason =
 export const SKIP_REASON_LABELS: Record<SkipReason, string> = {
 	NO_COST: "No unit cost set in Shopify",
 	BELOW_COST: "Discounted price would be below cost",
+	BELOW_MARGIN: "Discounted price would be below your minimum margin",
 	ALREADY_ON_CLEARANCE: "Already on clearance",
 	VARIANT_DELETED: "Variant was deleted in Shopify",
 	PRODUCT_NOT_ACTIVE: "Product is archived or draft",
@@ -40,6 +42,15 @@ export function discountedCents(priceCents: number, discountPct: number) {
 	return Math.round((priceCents * (100 - discountPct)) / 100);
 }
 
+/**
+ * Lowest allowed clearance price in cents: cost plus the minimum margin
+ * (Settings, P3.3). Rounded up, so the price never lands a cent under.
+ * Integer maths: cost 12.34 at 15% → ceil(1234 × 115 / 100) = 1420 (14.20).
+ */
+export function floorCents(unitCost: string | number, minMarginPct: number) {
+	return Math.ceil((toCents(unitCost) * (100 + minMarginPct)) / 100);
+}
+
 export function isValidDiscount(pct: number) {
 	return Number.isInteger(pct) && pct >= MIN_DISCOUNT_PCT && pct <= MAX_DISCOUNT_PCT;
 }
@@ -53,11 +64,15 @@ export function skipReasonFor(opts: {
 	unitCost: string | number | null;
 	discountPct: number;
 	onClearance: boolean;
+	/** Minimum margin over cost, in percent (Settings). 0 = only never below cost. */
+	minMarginPct?: number;
 }): SkipReason | null {
 	if (opts.onClearance) return "ALREADY_ON_CLEARANCE";
 	if (opts.priceCents <= 0) return "ZERO_PRICE";
 	if (opts.unitCost == null) return "NO_COST";
-	if (discountedCents(opts.priceCents, opts.discountPct) < toCents(opts.unitCost)) return "BELOW_COST";
+	const newCents = discountedCents(opts.priceCents, opts.discountPct);
+	if (newCents < toCents(opts.unitCost)) return "BELOW_COST";
+	if (newCents < floorCents(opts.unitCost, opts.minMarginPct ?? 0)) return "BELOW_MARGIN";
 	return null;
 }
 

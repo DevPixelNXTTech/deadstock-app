@@ -171,7 +171,7 @@ Each task: **what to build** → **done when** (acceptance test you can do by ha
 ### Phase 3 – Settings
 - [x] **P3.1 Settings page** for every `ShopSettings` field, with validation.
 - [x] **P3.2 Exclusions** – by tag and collection, applied in detection.
-- [ ] **P3.3 Margin floor** – `minMarginPct` used by apply.
+- [x] **P3.3 Margin floor** – `minMarginPct` used by apply.
 - [ ] **P3.4 Onboarding** – first-run screen: explain, set window and discount, require "I approve" before any change.
   *Done when:* a new install can't apply anything before onboarding is finished.
 
@@ -278,6 +278,10 @@ Each task: **what to build** → **done when** (acceptance test you can do by ha
 | 2026-12-14 | Exclusions filter detection only (tags matched ignoring case; collections via a product-ID lookup, 250 per page, 5,000 per collection) | Excluded products never appear, so they can't be selected. A stale tab could still apply to one; acceptable, the merchant confirms every clearance |
 | 2026-12-14 | Dead stock page says how many dead variants are hidden by exclusions, with a link to Settings | A product silently missing from the list looks like a detection bug |
 | 2026-12-14 | Exclusions are checked after the dead test | The hidden count means "dead but excluded", not every product with that tag |
+| 2026-12-14 | Margin floor = cost × (1 + minMarginPct/100), rounded **up** to the cent; a price exactly at the floor is allowed | Never lands a cent under the merchant's floor; same "at the limit is fine" rule as cost |
+| 2026-12-14 | New skip reason `BELOW_MARGIN`; `BELOW_COST` still wins when the price is under cost itself | The merchant sees which rule stopped it |
+| 2026-12-14 | `applyClearance` reads `minMarginPct` from settings on the server | The browser can't lower the floor |
+| 2026-12-14 | Confirm dialog shows the lowest allowed price for margin skips | The merchant can pick a smaller discount instead of guessing |
 
 ## 8. Open questions
 

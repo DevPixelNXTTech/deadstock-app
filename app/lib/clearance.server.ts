@@ -13,6 +13,7 @@
  */
 import prisma from "../db.server";
 import { run, type AdminGraphql } from "./deadStock.server";
+import { getShopSettings } from "./settings.server";
 import { discountedCents, fromCents, skipReasonFor, skipReasonText, toCents, type SkipReason } from "./clearance";
 
 /** Item statuses that mean "this variant is currently on clearance". */
@@ -144,7 +145,9 @@ export async function applyClearance(
 	variantIds: string[],
 	discountPct: number,
 ): Promise<ApplyResult> {
-	// 1. Read current prices and costs from Shopify (never trust the browser).
+	// 1. Read current prices and costs from Shopify, and the margin floor from
+	//    Settings (never trust the browser for either).
+	const { minMarginPct } = await getShopSettings(shop);
 	const data = await run<{ nodes: (VariantNode | null)[] }>(graphql, VARIANTS_BY_ID_QUERY, { ids: variantIds });
 	const byId = new Map<string, VariantNode>();
 	for (const node of data.nodes) {
@@ -200,6 +203,7 @@ export async function applyClearance(
 				unitCost: costAmount,
 				discountPct,
 				onClearance: alreadyLive.has(variantId),
+				minMarginPct,
 			}) ?? (fixedIn ? `FIXED_MARKET_PRICE: ${fixedIn.join(", ")}`.slice(0, 191) : null);
 
 		return {

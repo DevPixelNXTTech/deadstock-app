@@ -16,6 +16,7 @@ import {
   PRESET_DISCOUNTS,
   SKIP_REASON_LABELS,
   discountedCents,
+  floorCents,
   isValidDiscount,
   skipReasonFor,
   toCents,
@@ -44,7 +45,14 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
   });
   const onClearanceIds = [...new Set(live.map((i) => i.variantId))];
 
-  return { report, shop, includeNew, onClearanceIds, defaultDiscountPct: settings.defaultDiscountPct };
+  return {
+    report,
+    shop,
+    includeNew,
+    onClearanceIds,
+    defaultDiscountPct: settings.defaultDiscountPct,
+    minMarginPct: settings.minMarginPct,
+  };
 };
 
 export const action = async ({ request }: ActionFunctionArgs) => {
@@ -82,7 +90,8 @@ function money(value: number, currency: string) {
 type CheckboxLike = HTMLElement & { checked: boolean; value: string };
 
 export default function DeadStockPage() {
-  const { report, shop, includeNew, onClearanceIds, defaultDiscountPct } = useLoaderData<typeof loader>();
+  const { report, shop, includeNew, onClearanceIds, defaultDiscountPct, minMarginPct } =
+    useLoaderData<typeof loader>();
   const fetcher = useFetcher<typeof action>();
   const shopify = useAppBridge();
   const storeHandle = shop.replace(".myshopify.com", "");
@@ -166,6 +175,7 @@ export default function DeadStockPage() {
       unitCost: v.unitCost,
       discountPct,
       onClearance: onClearance.has(v.variantId),
+      minMarginPct,
     });
     return { ...v, newPrice: discountedCents(priceCents, discountPct) / 100, reason };
   });
@@ -267,7 +277,8 @@ export default function DeadStockPage() {
         <s-stack direction="block" gap="base">
           <s-paragraph>
             Select variants below, pick a discount, then apply. The price is lowered and the original price is shown
-            as the compare-at (strike-through) price. Variants without a unit cost, or that would drop below cost, are skipped.
+            as the compare-at (strike-through) price. Variants without a unit cost, or that would drop below{" "}
+            {minMarginPct > 0 ? `cost plus your ${minMarginPct}% minimum margin` : "cost"}, are skipped.
           </s-paragraph>
           <s-stack direction="inline" gap="base" alignItems="end">
             {PRESET_DISCOUNTS.map((pct) => (
@@ -386,6 +397,12 @@ export default function DeadStockPage() {
               {willSkip.map((p) => (
                 <s-text key={p.variantId}>
                   {variantLabel(p)}: {p.reason ? SKIP_REASON_LABELS[p.reason] : ""}
+                  {p.reason === "BELOW_MARGIN" && p.unitCost != null
+                    ? ` (${money(p.price, report.currencyCode)} → ${money(p.newPrice, report.currencyCode)}; lowest allowed ${money(
+                        floorCents(p.unitCost, minMarginPct) / 100,
+                        report.currencyCode,
+                      )})`
+                    : ""}
                 </s-text>
               ))}
             </s-stack>
