@@ -6,9 +6,15 @@
  * ClearanceItem), units sold and revenue are added to that item. This is the
  * data behind auto price restore (P2.2) and "cash recovered" (P2.3).
  *
+ * restoreSoldItems() then puts the original price back on items that reached
+ * the shop's restoreAfterSales threshold (P2.2).
+ *
  * Only order and line-item fields are used; no customer data is read or stored.
  */
 import prisma from "../db.server";
+import type { AdminGraphql } from "./deadStock.server";
+import { revertClearance, type RevertLine } from "./clearance.server";
+import { getShopSettings } from "./settings.server";
 
 /** The part of the REST-style orders/create payload we use. */
 export interface OrderPayload {
@@ -27,9 +33,12 @@ export interface OrderPayload {
 
 export interface RecordedSale {
 	itemId: string;
+	actionId: string;
 	variantId: string;
 	units: number;
 	revenue: string;
+	/** Units sold since the clearance was applied, including this order. */
+	totalUnits: number;
 }
 
 const variantGid = (id: number) => `gid://shopify/ProductVariant/${id}`;
@@ -65,21 +74,67 @@ export async function recordOrderSales(shop: string, order: OrderPayload): Promi
 			// A late or retried webhook for an order placed before the clearance must not count.
 			action: { createdAt: { lte: orderedAt } },
 		},
-		select: { id: true, variantId: true },
+		select: { id: true, variantId: true, actionId: true },
 	});
 
 	const recorded: RecordedSale[] = [];
 	for (const item of items) {
 		const sale = byVariant.get(item.variantId)!;
 		const revenue = (sale.cents / 100).toFixed(2);
-		await prisma.clearanceItem.update({
+		const updated = await prisma.clearanceItem.update({
 			where: { id: item.id },
 			data: {
 				unitsSoldSinceApply: { increment: sale.units },
 				revenueSinceApply: { increment: revenue },
 			},
+			select: { unitsSoldSinceApply: true },
 		});
-		recorded.push({ itemId: item.id, variantId: item.variantId, units: sale.units, revenue });
+		recorded.push({
+			itemId: item.id,
+			actionId: item.actionId,
+			variantId: item.variantId,
+			units: sale.units,
+			revenue,
+			totalUnits: updated.unitsSoldSinceApply,
+		});
 	}
 	return recorded;
+}
+
+export interface RestoreResult {
+	restored: RevertLine[];
+	/** Price was edited in Shopify since the clearance: left alone. */
+	released: RevertLine[];
+	/** Shopify call failed: item stays ACTIVE, the next sale tries again. */
+	failed: RevertLine[];
+}
+
+/**
+ * Restore the original price/compare-at of sold items once they reach the
+ * shop's restoreAfterSales threshold (P2.2). Uses the same safe path as a
+ * manual revert: a price the merchant changed by hand is never overwritten.
+ */
+export async function restoreSoldItems(
+	graphql: AdminGraphql,
+	shop: string,
+	sales: RecordedSale[],
+): Promise<RestoreResult> {
+	const result: RestoreResult = { restored: [], released: [], failed: [] };
+	if (sales.length === 0) return result;
+
+	const { restoreAfterSales } = await getShopSettings(shop);
+	const due = sales.filter((s) => s.totalUnits >= Math.max(1, restoreAfterSales));
+
+	// revertClearance works per action; one order can touch several actions.
+	const byAction = new Map<string, string[]>();
+	for (const s of due) byAction.set(s.actionId, [...(byAction.get(s.actionId) ?? []), s.itemId]);
+
+	for (const [actionId, itemIds] of byAction) {
+		const r = await revertClearance(graphql, shop, actionId, itemIds, "RESTORED_SOLD");
+		if (!r) continue;
+		result.restored.push(...r.reverted);
+		result.released.push(...r.released);
+		result.failed.push(...r.failed);
+	}
+	return result;
 }

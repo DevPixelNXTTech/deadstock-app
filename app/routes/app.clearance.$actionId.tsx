@@ -130,7 +130,9 @@ export default function ClearanceActionPage() {
             <s-text key={key}>{`${ITEM_STATUS[key]?.label ?? key}: ${n}`}</s-text>
           ))}
           <s-text>{clearance.source === "RULE" ? "Applied by rule" : "Applied manually"}</s-text>
-          {clearance.revertedAt && <s-text>{`Reverted ${clearance.revertedAt}`}</s-text>}
+          {clearance.revertedAt && (
+            <s-text>{`${clearance.status === "CLOSED" ? "Finished" : "Reverted"} ${clearance.revertedAt}`}</s-text>
+          )}
         </s-stack>
       </s-section>
 

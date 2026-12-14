@@ -71,3 +71,19 @@ model ClearanceItem {
 
   @@index([shop, variantId, status])
 }
+
+/// Per-shop settings. A shop without a row uses the defaults (see getShopSettings).
+/// The settings page comes in P3.1; P2.2 already reads restoreAfterSales.
+model ShopSettings {
+  shop                String   @id
+  windowDays          Int      @default(60)
+  defaultDiscountPct  Int      @default(20)
+  minMarginPct        Int      @default(0) // price floor = cost * (1 + minMarginPct/100)
+  restoreAfterSales   Int      @default(1) // restore price after N units sold
+  excludedTags        Json? // string[]; null = none (MySQL JSON columns can't take a default)
+  excludedCollections Json? // collection GIDs; null = none
+  digestEmail         String?
+  digestEnabled       Boolean  @default(true)
+  onboardingDone      Boolean  @default(false)
+  updatedAt           DateTime @updatedAt
+}

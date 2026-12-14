@@ -77,8 +77,10 @@ export const ITEM_STATUS: Record<string, { label: string; tone: BadgeTone }> = {
 /** ClearanceAction.status → label and badge tone. */
 export const ACTION_STATUS: Record<string, { label: string; tone: BadgeTone }> = {
 	APPLIED: { label: "Applied", tone: "success" },
-	PARTIALLY_REVERTED: { label: "Partly reverted", tone: "caution" },
+	PARTIALLY_REVERTED: { label: "Partly restored", tone: "caution" },
 	REVERTED: { label: "Reverted", tone: "info" },
+	/** Nothing left on clearance and at least one item sold (price restored automatically). */
+	CLOSED: { label: "Finished", tone: "info" },
 	NOTHING_APPLIED: { label: "Nothing applied", tone: "neutral" },
 };
 

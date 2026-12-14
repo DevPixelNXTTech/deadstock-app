@@ -163,7 +163,7 @@ Each task: **what to build** → **done when** (acceptance test you can do by ha
 ### Phase 2 – Auto price restore
 - [x] **P2.1 Orders webhook** – subscribe to `orders/create`; for each line item whose variant has an `ACTIVE` clearance item, increment `unitsSoldSinceApply` and revenue.
   Note: order webhooks touch **protected customer data** — request access in the Partner Dashboard (App setup → API access → Protected customer data). Only order/line-item fields are needed, no customer fields.
-- [ ] **P2.2 Restore rule** – when `unitsSoldSinceApply >= restoreAfterSales`, restore original price/compare-at and mark `RESTORED_SOLD`.
+- [x] **P2.2 Restore rule** – when `unitsSoldSinceApply >= restoreAfterSales`, restore original price/compare-at and mark `RESTORED_SOLD`.
   *Done when:* a test order on a cleared product restores its price within a minute.
 - [ ] **P2.3 Cash recovered** – dashboard card: units sold and revenue from cleared items (all time / last 30 days).
 - [ ] **P2.4 Idempotency** – webhook retries must not double count (store processed order IDs or use the webhook ID).
@@ -258,6 +258,10 @@ Each task: **what to build** → **done when** (acceptance test you can do by ha
 | 2026-12-14 | A sale counts only if the order was created at or after the clearance was applied, and only for `ACTIVE` items | Orders placed before the markdown were not caused by it; reverted/released items are no longer managed |
 | 2026-12-14 | Revenue = shop-currency unit price × qty − line discounts (`shop_money`) | One currency for "cash recovered" reporting, even for multi-currency orders |
 | 2026-12-14 | Webhook replays can double count until P2.4 (idempotency by order ID) | Accepted for now; P2.4 is planned |
+| 2026-12-14 | `ShopSettings` model created in P2.2 (not Phase 3); no row = schema defaults, reading never inserts | P2.2 needs `restoreAfterSales` (default 1); the settings page comes in P3.1 |
+| 2026-12-14 | Auto restore reuses the revert path with outcome `RESTORED_SOLD` | Same safety: re-reads the price, never overwrites a merchant edit (→ `RELEASED`) |
+| 2026-12-14 | Action status `CLOSED` ("Finished") when nothing is live and at least one item sold; `PARTIALLY_REVERTED` label is now "Partly restored" | "Reverted" would wrongly suggest the merchant undid it |
+| 2026-12-14 | Restore runs inside the webhook; errors are logged and the webhook still returns 200 | A 5xx makes Shopify retry and double count (until P2.4); the item stays `ACTIVE`, so the next sale or a manual revert restores it |
 
 ## 8. Open questions
 

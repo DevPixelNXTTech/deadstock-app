@@ -315,12 +315,15 @@ const sameMoney = (a: string | null, b: string | null) =>
  *  - variant deleted                       → nothing to restore (REVERTED, VARIANT_DELETED)
  *
  * @param itemIds revert only these items; omit to revert the whole action.
+ * @param outcome status for restored items: REVERTED (merchant clicked Revert)
+ *   or RESTORED_SOLD (auto restore after a sale, P2.2).
  */
 export async function revertClearance(
 	graphql: AdminGraphql,
 	shop: string,
 	actionId: string,
 	itemIds?: string[],
+	outcome: "REVERTED" | "RESTORED_SOLD" = "REVERTED",
 ): Promise<RevertResult | null> {
 	const action = await prisma.clearanceAction.findFirst({ where: { id: actionId, shop }, select: { id: true } });
 	if (!action) return null;
@@ -368,7 +371,7 @@ export async function revertClearance(
 		const alreadyOriginal = sameMoney(v.price, originalPrice) && sameMoney(v.compareAtPrice, originalCompareAt);
 
 		if (alreadyOriginal) {
-			await prisma.clearanceItem.update({ where: { id: item.id }, data: { status: "REVERTED", restoredAt: now } });
+			await prisma.clearanceItem.update({ where: { id: item.id }, data: { status: outcome, restoredAt: now } });
 			result.reverted.push({ itemId: item.id, title: item.title });
 		} else if (stillOnClearance) {
 			const list = toRestore.get(item.productId) ?? [];
@@ -405,7 +408,7 @@ export async function revertClearance(
 		}
 		await prisma.clearanceItem.updateMany({
 			where: { id: { in: list.map((l) => l.itemId) } },
-			data: { status: "REVERTED", restoredAt: now },
+			data: { status: outcome, restoredAt: now },
 		});
 		for (const l of list) result.reverted.push({ itemId: l.itemId, title: l.title });
 	}
@@ -415,19 +418,22 @@ export async function revertClearance(
 }
 
 /**
- * APPLIED while every changed item is still live, REVERTED once none are,
- * PARTIALLY_REVERTED in between.
+ * APPLIED while every changed item is still live, PARTIALLY_REVERTED once some
+ * are closed. When none are live: CLOSED if any item sold (auto restore),
+ * otherwise REVERTED.
  */
 async function refreshActionStatus(actionId: string) {
 	const items = await prisma.clearanceItem.findMany({ where: { actionId }, select: { status: true } });
 	const live = items.filter((i) => LIVE_ITEM_STATUSES.includes(i.status)).length;
-	const closed = items.filter((i) => i.status === "REVERTED" || i.status === "RELEASED").length;
+	const closedStatuses = ["REVERTED", "RELEASED", "RESTORED_SOLD"];
+	const closed = items.filter((i) => closedStatuses.includes(i.status)).length;
 	if (closed === 0) return;
 
-	const status = live === 0 ? "REVERTED" : "PARTIALLY_REVERTED";
-	// Only write on a change, so revertedAt keeps the time it was first fully reverted.
+	const anySold = items.some((i) => i.status === "RESTORED_SOLD");
+	const status = live > 0 ? "PARTIALLY_REVERTED" : anySold ? "CLOSED" : "REVERTED";
+	// Only write on a change, so revertedAt keeps the time it was first fully closed.
 	await prisma.clearanceAction.updateMany({
 		where: { id: actionId, status: { not: status } },
-		data: status === "REVERTED" ? { status, revertedAt: new Date() } : { status },
+		data: live === 0 ? { status, revertedAt: new Date() } : { status },
 	});
 }
