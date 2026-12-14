@@ -20,6 +20,13 @@ api_version = "2027-01"
   uri = "/webhooks/app/scopes_update"
   topics = [ "app/scopes_update" ]
 
+  # P2.1: count sales of cleared variants. include_fields keeps customer data
+  # (name, email, addresses) out of the payload entirely.
+  [[webhooks.subscriptions]]
+  uri = "/webhooks/orders/create"
+  topics = [ "orders/create" ]
+  include_fields = [ "id", "created_at", "test", "currency", "line_items" ]
+
 [events]
 api_version = "2026-10"
 

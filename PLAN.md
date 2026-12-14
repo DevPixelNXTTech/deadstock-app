@@ -161,7 +161,7 @@ Each task: **what to build** → **done when** (acceptance test you can do by ha
 - [x] **P1.6 Edge cases** – variant deleted, product archived, multi-currency store, API error halfway (partial apply must be recorded and revertable).
 
 ### Phase 2 – Auto price restore
-- [ ] **P2.1 Orders webhook** – subscribe to `orders/create`; for each line item whose variant has an `ACTIVE` clearance item, increment `unitsSoldSinceApply` and revenue.
+- [x] **P2.1 Orders webhook** – subscribe to `orders/create`; for each line item whose variant has an `ACTIVE` clearance item, increment `unitsSoldSinceApply` and revenue.
   Note: order webhooks touch **protected customer data** — request access in the Partner Dashboard (App setup → API access → Protected customer data). Only order/line-item fields are needed, no customer fields.
 - [ ] **P2.2 Restore rule** – when `unitsSoldSinceApply >= restoreAfterSales`, restore original price/compare-at and mark `RESTORED_SOLD`.
   *Done when:* a test order on a cleared product restores its price within a minute.
@@ -254,6 +254,10 @@ Each task: **what to build** → **done when** (acceptance test you can do by ha
 | 2026-12-12 | `NOT_AVAILABLE` split into `VARIANT_DELETED` and `PRODUCT_NOT_ACTIVE` | Merchant sees the real reason; old rows keep their label |
 | 2026-12-12 | All Admin API calls retry `THROTTLED` up to 3 times (1s, 2s, 4s) | Large clearances and scans shouldn't fail on Shopify's rate limit |
 | 2026-12-12 | Apply/revert errors return a banner instead of a 500; per-product failures are `FAILED` (nothing changed, Shopify call is all-or-nothing) and not revertable | Partial applies stay recorded and the applied part stays revertable |
+| 2026-12-14 | `orders/create` subscription uses `include_fields` (id, created_at, test, currency, line_items) | Keeps customer name/email/address out of the payload; we only need line items. Protected customer data Level 1 is still required for the topic |
+| 2026-12-14 | A sale counts only if the order was created at or after the clearance was applied, and only for `ACTIVE` items | Orders placed before the markdown were not caused by it; reverted/released items are no longer managed |
+| 2026-12-14 | Revenue = shop-currency unit price × qty − line discounts (`shop_money`) | One currency for "cash recovered" reporting, even for multi-currency orders |
+| 2026-12-14 | Webhook replays can double count until P2.4 (idempotency by order ID) | Accepted for now; P2.4 is planned |
 
 ## 8. Open questions
 
