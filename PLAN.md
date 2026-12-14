@@ -170,7 +170,7 @@ Each task: **what to build** → **done when** (acceptance test you can do by ha
 
 ### Phase 3 – Settings
 - [x] **P3.1 Settings page** for every `ShopSettings` field, with validation.
-- [ ] **P3.2 Exclusions** – by tag and collection, applied in detection.
+- [x] **P3.2 Exclusions** – by tag and collection, applied in detection.
 - [ ] **P3.3 Margin floor** – `minMarginPct` used by apply.
 - [ ] **P3.4 Onboarding** – first-run screen: explain, set window and discount, require "I approve" before any change.
   *Done when:* a new install can't apply anything before onboarding is finished.
@@ -275,6 +275,9 @@ Each task: **what to build** → **done when** (acceptance test you can do by ha
 | 2026-12-14 | Excluded collections picked with the App Bridge resource picker, stored as GIDs; titles read live from Shopify | Renamed collections show their current name; deleted ones drop out |
 | 2026-12-14 | Dead stock page opens with the saved window and discount (a `?days=` link still overrides) | Settings decide the starting point, the merchant can still change it per visit |
 | 2026-12-14 | `onboardingDone` isn't on the settings page | It's set by onboarding (P3.4), not by the merchant |
+| 2026-12-14 | Exclusions filter detection only (tags matched ignoring case; collections via a product-ID lookup, 250 per page, 5,000 per collection) | Excluded products never appear, so they can't be selected. A stale tab could still apply to one; acceptable, the merchant confirms every clearance |
+| 2026-12-14 | Dead stock page says how many dead variants are hidden by exclusions, with a link to Settings | A product silently missing from the list looks like a detection bug |
+| 2026-12-14 | Exclusions are checked after the dead test | The hidden count means "dead but excluded", not every product with that tag |
 
 ## 8. Open questions
 

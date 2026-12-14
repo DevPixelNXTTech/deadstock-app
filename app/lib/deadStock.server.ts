@@ -7,6 +7,8 @@
  *  - its product was created before the look-back window started
  *    (so brand-new products are not flagged unfairly)
  *  - it appears in no order created during the look-back window
+ *  - its product has none of the shop's excluded tags and is in none of the
+ *    excluded collections (Settings, P3.2)
  *
  * Note: with the `read_orders` scope Shopify only returns the last 60 days
  * of orders. Longer windows (90/120 days) need the `read_all_orders`
@@ -33,6 +35,12 @@ export interface DeadVariant {
 	productCreatedAt: string;
 }
 
+/** Products the merchant never wants flagged (from Settings). */
+export interface Exclusions {
+	tags: string[];
+	collectionIds: string[];
+}
+
 export interface DeadStockReport {
 	windowDays: number;
 	since: string;
@@ -43,6 +51,8 @@ export interface DeadStockReport {
 	currencyCode: string;
 	/** true if we stopped early because of the page cap */
 	truncated: boolean;
+	/** Dead variants left out because of the merchant's exclusions. */
+	excluded: { byTag: number; byCollection: number };
 }
 
 // Keep each request well under Shopify's 1,000-point query cost limit.
@@ -53,6 +63,8 @@ const VARIANTS_PAGE_SIZE = 100;
 // For large stores, move to Bulk Operations (bulkOperationRunQuery).
 const MAX_ORDER_PAGES = 100; // 2,000 orders
 const MAX_VARIANT_PAGES = 50; // 5,000 variants
+const COLLECTION_PRODUCTS_PAGE_SIZE = 250; // ~250 cost points per page
+const MAX_COLLECTION_PAGES = 20; // 5,000 products per excluded collection
 
 const ORDERS_QUERY = `#graphql
   query DeadStockOrders($first: Int!, $after: String, $query: String!, $lineItems: Int!) {
@@ -78,7 +90,17 @@ const VARIANTS_QUERY = `#graphql
         price
         inventoryQuantity
         inventoryItem { unitCost { amount } }
-        product { id title status createdAt }
+        product { id title status createdAt tags }
+      }
+    }
+  }`;
+
+const COLLECTION_PRODUCTS_QUERY = `#graphql
+  query ExcludedCollectionProducts($id: ID!, $first: Int!, $after: String) {
+    collection(id: $id) {
+      products(first: $first, after: $after) {
+        pageInfo { hasNextPage endCursor }
+        nodes { id }
       }
     }
   }`;
@@ -149,15 +171,52 @@ async function getSoldVariantIds(graphql: AdminGraphql, sinceIso: string) {
 	return { sold, ordersScanned, truncated };
 }
 
+/** IDs of every product in the excluded collections. Deleted collections are ignored. */
+async function getProductIdsInCollections(graphql: AdminGraphql, collectionIds: string[]) {
+	const productIds = new Set<string>();
+	let truncated = false;
+
+	for (const id of collectionIds) {
+		let after: string | null = null;
+		for (let page = 0; page < MAX_COLLECTION_PAGES; page++) {
+			type Data = {
+				collection: {
+					products: { pageInfo: { hasNextPage: boolean; endCursor: string | null }; nodes: { id: string }[] };
+				} | null;
+			};
+			const data: Data = await run<Data>(graphql, COLLECTION_PRODUCTS_QUERY, {
+				id,
+				first: COLLECTION_PRODUCTS_PAGE_SIZE,
+				after,
+			});
+			if (!data.collection) break; // deleted since it was excluded
+			for (const p of data.collection.products.nodes) productIds.add(p.id);
+
+			if (!data.collection.products.pageInfo.hasNextPage) break;
+			after = data.collection.products.pageInfo.endCursor;
+			if (page === MAX_COLLECTION_PAGES - 1) truncated = true;
+		}
+	}
+	return { productIds, truncated };
+}
+
 export async function findDeadStock(
 	graphql: AdminGraphql,
 	windowDays: number,
 	includeNewProducts = false,
+	exclusions: Exclusions = { tags: [], collectionIds: [] },
 ): Promise<DeadStockReport> {
 	const since = new Date(Date.now() - windowDays * 24 * 60 * 60 * 1000);
 	const sinceIso = since.toISOString();
 
 	const { sold, ordersScanned, truncated: ordersTruncated } = await getSoldVariantIds(graphql, sinceIso);
+	const { productIds: excludedProducts, truncated: collectionsTruncated } = await getProductIdsInCollections(
+		graphql,
+		exclusions.collectionIds,
+	);
+	// Shopify treats tags case-insensitively, so do we.
+	const excludedTags = new Set(exclusions.tags.map((t) => t.toLowerCase()));
+	const excluded = { byTag: 0, byCollection: 0 };
 
 	const deadVariants: DeadVariant[] = [];
 	let variantsInStock = 0;
@@ -177,7 +236,7 @@ export async function findDeadStock(
 					price: string;
 					inventoryQuantity: number | null;
 					inventoryItem: { unitCost: { amount: string } | null } | null;
-					product: { id: string; title: string; status: string; createdAt: string };
+					product: { id: string; title: string; status: string; createdAt: string; tags: string[] };
 				}[];
 			};
 		};
@@ -191,6 +250,16 @@ export async function findDeadStock(
 
 			const tooNew = !includeNewProducts && new Date(v.product.createdAt) > since;
 			if (tooNew || sold.has(v.id)) continue;
+
+			// Exclusions are checked last, so the counts are "dead, but excluded".
+			if (v.product.tags.some((t) => excludedTags.has(t.toLowerCase()))) {
+				excluded.byTag++;
+				continue;
+			}
+			if (excludedProducts.has(v.product.id)) {
+				excluded.byCollection++;
+				continue;
+			}
 
 			const price = Number(v.price);
 			const cost = v.inventoryItem?.unitCost?.amount;
@@ -224,6 +293,7 @@ export async function findDeadStock(
 		deadVariants,
 		totalTiedUpValue,
 		currencyCode,
-		truncated: ordersTruncated || variantsTruncated,
+		truncated: ordersTruncated || variantsTruncated || collectionsTruncated,
+		excluded,
 	};
 }

@@ -32,7 +32,10 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
 
   // Useful on a fresh dev store, where every product is newer than the window.
   const includeNew = url.searchParams.get("includeNew") === "1";
-  const report = await findDeadStock(admin.graphql, windowDays, includeNew);
+  const report = await findDeadStock(admin.graphql, windowDays, includeNew, {
+    tags: settings.excludedTags,
+    collectionIds: settings.excludedCollections,
+  });
   const shop = session.shop;
 
   const live = await prisma.clearanceItem.findMany({
@@ -87,6 +90,7 @@ export default function DeadStockPage() {
     `https://admin.shopify.com/store/${storeHandle}/products/${gid.split("/").pop()}`;
 
   const onClearance = useMemo(() => new Set(onClearanceIds), [onClearanceIds]);
+  const excludedTotal = report.excluded.byTag + report.excluded.byCollection;
   const [selected, setSelected] = useState<Set<string>>(new Set());
   // Start from the discount in Settings; a non-preset value shows in the custom field.
   const [discountPct, setDiscountPct] = useState(defaultDiscountPct);
@@ -207,6 +211,18 @@ export default function DeadStockPage() {
             <s-text>Variants in stock checked: {report.variantsInStock}</s-text>
             <s-text>Orders scanned: {report.ordersScanned}</s-text>
           </s-stack>
+          {excludedTotal > 0 && (
+            <s-text color="subdued">
+              {`${excludedTotal} more dead variant${excludedTotal === 1 ? " is" : "s are"} hidden by your exclusions` +
+                ` (${[
+                  report.excluded.byTag && `${report.excluded.byTag} by tag`,
+                  report.excluded.byCollection && `${report.excluded.byCollection} by collection`,
+                ]
+                  .filter(Boolean)
+                  .join(", ")}). `}
+              <s-link href="/app/settings">Change exclusions</s-link>
+            </s-text>
+          )}
           {report.truncated && (
             <s-banner tone="warning" heading="Partial scan">
               This store has more orders or products than a single page load can scan. Results may be incomplete.
