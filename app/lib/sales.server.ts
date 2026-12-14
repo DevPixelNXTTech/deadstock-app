@@ -40,6 +40,12 @@ export interface RecordedSale {
 	revenue: string;
 	/** Units sold since the clearance was applied, including this order. */
 	totalUnits: number;
+	/**
+	 * This order was already counted for this item (webhook retry/replay, P2.4):
+	 * nothing was added, but the item is still checked for auto restore in case
+	 * the first delivery failed before restoring.
+	 */
+	duplicate: boolean;
 }
 
 const variantGid = (id: number) => `gid://shopify/ProductVariant/${id}`;
@@ -53,6 +59,25 @@ function lineRevenueCents(line: NonNullable<OrderPayload["line_items"]>[number])
 	const unit = Number(line.price_set?.shop_money?.amount ?? line.price ?? 0);
 	const discount = Number(line.total_discount_set?.shop_money?.amount ?? line.total_discount ?? 0);
 	return Math.max(0, Math.round(unit * 100) * line.quantity - Math.round(discount * 100));
+}
+
+const isPrismaError = (error: unknown, code: string) =>
+	error instanceof Prisma.PrismaClientKnownRequestError && error.code === code;
+
+/**
+ * MySQL can answer parallel inserts of the same unique key (the same order
+ * delivered twice at once) with a deadlock (P2034) instead of a duplicate-key
+ * error. Retrying is safe: the retry then sees the duplicate (P2002).
+ */
+async function withDeadlockRetry<T>(fn: () => Promise<T>, attempts = 3): Promise<T> {
+	for (let attempt = 1; ; attempt++) {
+		try {
+			return await fn();
+		} catch (error) {
+			if (attempt >= attempts || !isPrismaError(error, "P2034")) throw error;
+			await new Promise((r) => setTimeout(r, 50 * attempt + Math.random() * 50));
+		}
+	}
 }
 
 export async function recordOrderSales(shop: string, order: OrderPayload): Promise<RecordedSale[]> {
@@ -84,7 +109,7 @@ export async function recordOrderSales(shop: string, order: OrderPayload): Promi
 		const revenue = (sale.cents / 100).toFixed(2);
 		try {
 			// Sale row and item counters change together (like DB::transaction in Laravel).
-			const [, updated] = await prisma.$transaction([
+			const updated = await withDeadlockRetry(() => prisma.$transaction([
 				prisma.clearanceSale.create({
 					data: {
 						shop,
@@ -103,7 +128,7 @@ export async function recordOrderSales(shop: string, order: OrderPayload): Promi
 					},
 					select: { unitsSoldSinceApply: true },
 				}),
-			]);
+			]).then(([, item]) => item));
 			recorded.push({
 				itemId: item.id,
 				actionId: item.actionId,
@@ -111,11 +136,25 @@ export async function recordOrderSales(shop: string, order: OrderPayload): Promi
 				units: sale.units,
 				revenue,
 				totalUnits: updated.unitsSoldSinceApply,
+				duplicate: false,
 			});
 		} catch (error) {
 			// Unique (itemId, orderId): this order was already counted (webhook replay).
-			if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") continue;
-			throw error;
+			// The transaction rolled back, so the counters are unchanged.
+			if (!isPrismaError(error, "P2002")) throw error;
+			const current = await prisma.clearanceItem.findUnique({
+				where: { id: item.id },
+				select: { unitsSoldSinceApply: true },
+			});
+			recorded.push({
+				itemId: item.id,
+				actionId: item.actionId,
+				variantId: item.variantId,
+				units: 0,
+				revenue: "0.00",
+				totalUnits: current?.unitsSoldSinceApply ?? 0,
+				duplicate: true,
+			});
 		}
 	}
 	return recorded;

@@ -12,10 +12,14 @@ export const action = async ({ request }: ActionFunctionArgs) => {
   const { shop, topic, payload, admin } = await authenticate.webhook(request);
   const order = payload as OrderPayload;
 
+  // Safe to receive more than once (P2.4): a sale is stored once per order and item.
   const recorded = await recordOrderSales(shop, order);
+  const counted = recorded.filter((r) => !r.duplicate);
+  const duplicates = recorded.length - counted.length;
   console.log(
-    `Received ${topic} for ${shop}: order ${order.id}, ${recorded.length} cleared variant(s) sold` +
-      recorded.map((r) => ` [${r.variantId} +${r.units} units, +${r.revenue}]`).join(""),
+    `Received ${topic} for ${shop}: order ${order.id}, ${counted.length} cleared variant(s) sold` +
+      counted.map((r) => ` [${r.variantId} +${r.units} units, +${r.revenue}]`).join("") +
+      (duplicates ? `, ${duplicates} already counted (replay)` : ""),
   );
 
   if (recorded.length > 0) {
@@ -30,8 +34,8 @@ export const action = async ({ request }: ActionFunctionArgs) => {
             [...r.failed].map((f) => ` [${f.title}: ${f.reason}]`).join(""),
         );
       } catch (error) {
-        // Don't fail the webhook: a retry would count the sale twice (P2.4).
-        // Items stay ACTIVE, so the next sale or a manual revert restores them.
+        // Return 200 anyway: items stay ACTIVE, so the next sale, a replay of
+        // this order, or a manual revert restores them.
         console.error(`Auto restore failed for ${shop}:`, error);
       }
     }

@@ -29,8 +29,8 @@ price automatically once an item sells again. We compete on **accuracy** (fewer 
 |---|---|---|
 | 0 | Foundation | ✅ Done |
 | 1 | Clearance action | ✅ Done |
-| 2 | Auto price restore | ⬜ Next |
-| 3 | Settings | ⬜ |
+| 2 | Auto price restore | ✅ Done |
+| 3 | Settings | ⬜ Next |
 | 4 | Scheduled scans + weekly digest | ⬜ |
 | 5 | Smarter detection (differentiator) | ⬜ |
 | 6 | Billing & plans | ⬜ |
@@ -166,7 +166,7 @@ Each task: **what to build** → **done when** (acceptance test you can do by ha
 - [x] **P2.2 Restore rule** – when `unitsSoldSinceApply >= restoreAfterSales`, restore original price/compare-at and mark `RESTORED_SOLD`.
   *Done when:* a test order on a cleared product restores its price within a minute.
 - [x] **P2.3 Cash recovered** – dashboard card: units sold and revenue from cleared items (all time / last 30 days).
-- [ ] **P2.4 Idempotency** – webhook retries must not double count (store processed order IDs or use the webhook ID).
+- [x] **P2.4 Idempotency** – webhook retries must not double count (store processed order IDs or use the webhook ID).
 
 ### Phase 3 – Settings
 - [ ] **P3.1 Settings page** for every `ShopSettings` field, with validation.
@@ -266,6 +266,9 @@ Each task: **what to build** → **done when** (acceptance test you can do by ha
 | 2026-12-14 | Unique key (`itemId`, `orderId`) on `ClearanceSale`; a duplicate insert skips the sale | A replayed orders/create webhook can't double count. This is the core of P2.4 |
 | 2026-12-14 | Home page replaced by "Overview" with the Cash recovered card (template product demo removed) | First thing a merchant sees is proof of value |
 | 2026-12-14 | Cash recovered = revenue after line discounts while on clearance, shop currency, counted by order date | Matches what the merchant actually received for those items |
+| 2026-12-14 | Idempotency by order (unique `itemId` + `orderId`), not by webhook ID | Shopify can deliver the same order under a new webhook ID; the order is what must count once. Resolves the earlier "replays can double count" note |
+| 2026-12-14 | Sale transaction retried up to 3 times on MySQL deadlock (P2034) | Parallel deliveries of one order deadlock on the unique key in InnoDB; the retry sees the duplicate and skips |
+| 2026-12-14 | A replayed order still checks the item for auto restore | If the first delivery counted the sale but failed before restoring, the retry finishes the job |
 
 ## 8. Open questions
 
