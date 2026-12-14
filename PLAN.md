@@ -176,7 +176,7 @@ Each task: **what to build** → **done when** (acceptance test you can do by ha
   *Done when:* a new install can't apply anything before onboarding is finished.
 
 ### Phase 4 – Scheduled scans + weekly digest
-- [ ] **P4.1 Scheduler** – daily scan per installed shop (node-cron in the app process, or OS cron calling a protected internal route). Uses offline sessions.
+- [x] **P4.1 Scheduler** – daily scan per installed shop (node-cron in the app process, or OS cron calling a protected internal route). Uses offline sessions.
 - [ ] **P4.2 Save `ScanRun`** + trend chart on the home page (dead count and value over time).
 - [ ] **P4.3 Weekly email digest** – new dead items, value tied up, cash recovered. SMTP or a transactional email service.
 - [ ] **P4.4 Optional auto-rules** (paid plans) – "discount X% after Y days dead", still respecting cost floor, recorded as `source = RULE`.
@@ -286,6 +286,10 @@ Each task: **what to build** → **done when** (acceptance test you can do by ha
 | 2026-12-14 | `onboardingCompletedAt` stores when the merchant ticked "I approve" | Proof of consent if a merchant ever asks why prices changed |
 | 2026-12-14 | Revert and auto restore are not gated by onboarding | They only put original prices back |
 | 2026-12-14 | Polaris fields get `value`/`checked` as well as `defaultValue`/`defaultChecked` | After client-side navigation the element sets itself up before React adds `defaultValue`, so fields showed empty; a hidden "weekly email" box would have switched the digest off on save |
+| 2026-12-14 | Daily scan = OS cron → `POST /internal/jobs/daily-scan` with `Authorization: Bearer CRON_SECRET` (not node-cron) | Runs once even with several PM2 processes, survives restarts, never fires during `npm run dev`, testable with curl |
+| 2026-12-14 | Scans only shops with an offline session that finished onboarding, one shop at a time; a failing shop is logged and skipped | Respects rate limits; one bad token doesn't stop the rest |
+| 2026-12-14 | Endpoint returns 202 and runs in the background (`?wait=1` waits); one run at a time per process (409) | Many shops can take longer than an HTTP timeout |
+| 2026-12-14 | Secret compared in constant time; refused (503) if unset or shorter than 32 characters; `/internal/` to be blocked in Nginx | A weak or missing secret must not leave the job open |
 
 ## 8. Open questions
 

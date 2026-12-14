@@ -9,6 +9,8 @@ sorted by the value tied up in them.
 1. Install Node.js 22.12 or newer, and have MySQL 8 running.
 2. Set `DATABASE_URL` in `.env` (e.g. `mysql://root:PASSWORD@localhost:3306/deadstock`).
    Prisma creates the database if it doesn't exist.
+   Also set `CRON_SECRET` (at least 32 random characters) for the daily scan, e.g.
+   `node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"`.
 3. In this folder run:
    ```
    npm install
@@ -26,6 +28,23 @@ sorted by the value tied up in them.
 On a new dev store every product is newer than 60 days, so the page skips them by default.
 Click **Include new products (for testing)** to see them. To test sales, place a few test orders
 for some products (Settings → Payments → enable the Bogus Gateway) – those products will drop off the list.
+
+## Daily scan (scheduled job)
+
+Once a day every installed shop that finished onboarding is scanned for dead stock
+(`app/jobs/dailyScan.server.ts`). It is started by OS cron calling a protected route, not by a
+timer inside the app, so it runs once even with several app processes and never while you develop.
+
+On the server (crontab of the app user, server time):
+```
+# 05:15 every day
+15 5 * * * curl -fsS -X POST -H "Authorization: Bearer <CRON_SECRET>" http://127.0.0.1:3000/internal/jobs/daily-scan >> /var/log/deadstock-cron.log 2>&1
+```
+- `202` = started (per-shop results in the app log, lines start with `[daily-scan]`),
+  `409` = already running, `401` = wrong secret, `503` = `CRON_SECRET` not set.
+- Add `?wait=1` to wait and get the results as JSON (handy for testing locally with the port
+  shown as `Local:` in `npm run dev`).
+- Only call it via `127.0.0.1`; also block `/internal/` in Nginx so it isn't reachable from outside.
 
 ## What was changed from the template
 
