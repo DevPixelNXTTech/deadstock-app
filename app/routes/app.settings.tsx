@@ -117,6 +117,7 @@ export default function Settings() {
             <s-select
               label="Dead after (no sales for)"
               name="windowDays"
+              value={String(settings.windowDays)}
               details="Default window on the Dead stock page. Up to 60 days for now (Shopify order history limit)."
               error={errors.windowDays}
             >
@@ -130,6 +131,7 @@ export default function Settings() {
               label="Excluded tags"
               name="excludedTags"
               defaultValue={settings.excludedTags.join(", ")}
+              value={settings.excludedTags.join(", ")}
               details="Products with any of these tags are never flagged. Separate tags with commas."
               error={errors.excludedTags}
             />
@@ -168,6 +170,7 @@ export default function Settings() {
               label="Default discount"
               name="defaultDiscountPct"
               defaultValue={String(settings.defaultDiscountPct)}
+              value={String(settings.defaultDiscountPct)}
               min={MIN_DISCOUNT_PCT}
               max={MAX_DISCOUNT_PCT}
               step={1}
@@ -179,6 +182,7 @@ export default function Settings() {
               label="Minimum margin over cost"
               name="minMarginPct"
               defaultValue={String(settings.minMarginPct)}
+              value={String(settings.minMarginPct)}
               min={MIN_MARGIN_PCT}
               max={MAX_MARGIN_PCT}
               step={1}
@@ -190,6 +194,7 @@ export default function Settings() {
               label="Restore the price after"
               name="restoreAfterSales"
               defaultValue={String(settings.restoreAfterSales)}
+              value={String(settings.restoreAfterSales)}
               min={MIN_RESTORE_AFTER}
               max={MAX_RESTORE_AFTER}
               step={1}
@@ -206,12 +211,14 @@ export default function Settings() {
               label="Send a weekly summary"
               name="digestEnabled"
               defaultChecked={settings.digestEnabled || undefined}
+              checked={settings.digestEnabled || undefined}
               details="New dead stock, value tied up, and cash recovered."
             />
             <s-email-field
               label="Send to"
               name="digestEmail"
               defaultValue={settings.digestEmail ?? ""}
+              value={settings.digestEmail ?? ""}
               placeholder="Store owner's email"
               details="Leave empty to use the store owner's email."
               error={errors.digestEmail}

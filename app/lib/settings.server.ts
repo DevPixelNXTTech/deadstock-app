@@ -17,6 +17,7 @@ export const DEFAULT_SETTINGS: Omit<ShopSettings, "shop" | "updatedAt"> = {
 	digestEmail: null,
 	digestEnabled: true,
 	onboardingDone: false,
+	onboardingCompletedAt: null,
 };
 
 export async function getShopSettings(shop: string): Promise<Omit<ShopSettings, "updatedAt">> {
@@ -52,6 +53,25 @@ export async function saveShopSettings(shop: string, values: SettingsValues) {
 		excludedCollections: values.excludedCollections.length ? values.excludedCollections : Prisma.DbNull,
 	};
 	await prisma.shopSettings.upsert({ where: { shop }, create: { shop, ...data }, update: data });
+}
+
+/**
+ * Onboarding (P3.4): save the merchant's first settings and record their
+ * explicit approval. Until this has run, no clearance can be applied.
+ */
+export async function completeOnboarding(shop: string, values: SettingsValues) {
+	const data = {
+		...values,
+		excludedTags: values.excludedTags.length ? values.excludedTags : Prisma.DbNull,
+		excludedCollections: values.excludedCollections.length ? values.excludedCollections : Prisma.DbNull,
+		onboardingDone: true,
+		onboardingCompletedAt: new Date(),
+	};
+	await prisma.shopSettings.upsert({ where: { shop }, create: { shop, ...data }, update: data });
+}
+
+export async function isOnboarded(shop: string) {
+	return (await getShopSettings(shop)).onboardingDone;
 }
 
 export interface CollectionRef {

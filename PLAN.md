@@ -30,8 +30,8 @@ price automatically once an item sells again. We compete on **accuracy** (fewer 
 | 0 | Foundation | ✅ Done |
 | 1 | Clearance action | ✅ Done |
 | 2 | Auto price restore | ✅ Done |
-| 3 | Settings | ⬜ Next |
-| 4 | Scheduled scans + weekly digest | ⬜ |
+| 3 | Settings | ✅ Done |
+| 4 | Scheduled scans + weekly digest | ⬜ Next |
 | 5 | Smarter detection (differentiator) | ⬜ |
 | 6 | Billing & plans | ⬜ |
 | 7 | Compliance & uninstall cleanup | ⬜ |
@@ -172,7 +172,7 @@ Each task: **what to build** → **done when** (acceptance test you can do by ha
 - [x] **P3.1 Settings page** for every `ShopSettings` field, with validation.
 - [x] **P3.2 Exclusions** – by tag and collection, applied in detection.
 - [x] **P3.3 Margin floor** – `minMarginPct` used by apply.
-- [ ] **P3.4 Onboarding** – first-run screen: explain, set window and discount, require "I approve" before any change.
+- [x] **P3.4 Onboarding** – first-run screen: explain, set window and discount, require "I approve" before any change.
   *Done when:* a new install can't apply anything before onboarding is finished.
 
 ### Phase 4 – Scheduled scans + weekly digest
@@ -282,6 +282,10 @@ Each task: **what to build** → **done when** (acceptance test you can do by ha
 | 2026-12-14 | New skip reason `BELOW_MARGIN`; `BELOW_COST` still wins when the price is under cost itself | The merchant sees which rule stopped it |
 | 2026-12-14 | `applyClearance` reads `minMarginPct` from settings on the server | The browser can't lower the floor |
 | 2026-12-14 | Confirm dialog shows the lowest allowed price for margin skips | The merchant can pick a smaller discount instead of guessing |
+| 2026-12-14 | Onboarding gate in two places: the app layout redirects every page to `/app/onboarding`, and the apply action refuses on the server | The redirect is the UX; the server check is the guarantee (rule: first run needs explicit approval) |
+| 2026-12-14 | `onboardingCompletedAt` stores when the merchant ticked "I approve" | Proof of consent if a merchant ever asks why prices changed |
+| 2026-12-14 | Revert and auto restore are not gated by onboarding | They only put original prices back |
+| 2026-12-14 | Polaris fields get `value`/`checked` as well as `defaultValue`/`defaultChecked` | After client-side navigation the element sets itself up before React adds `defaultValue`, so fields showed empty; a hidden "weekly email" box would have switched the digest off on save |
 
 ## 8. Open questions
 

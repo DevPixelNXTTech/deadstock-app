@@ -76,20 +76,22 @@ model ClearanceItem {
 /// Per-shop settings. A shop without a row uses the defaults (see getShopSettings).
 /// The settings page comes in P3.1; P2.2 already reads restoreAfterSales.
 model ShopSettings {
-  shop                String   @id
-  windowDays          Int      @default(60)
-  defaultDiscountPct  Int      @default(20)
-  minMarginPct        Int      @default(0) // price floor = cost * (1 + minMarginPct/100)
-  restoreAfterSales   Int      @default(1) // restore price after N units sold
-  excludedTags        Json? // string[]; null = none (MySQL JSON columns can't take a default)
-  excludedCollections Json? // collection GIDs; null = none
-  digestEmail         String?
-  digestEnabled       Boolean  @default(true)
-  onboardingDone      Boolean  @default(false)
-  updatedAt           DateTime @updatedAt
+  shop                  String    @id
+  windowDays            Int       @default(60)
+  defaultDiscountPct    Int       @default(20)
+  minMarginPct          Int       @default(0) // price floor = cost * (1 + minMarginPct/100)
+  restoreAfterSales     Int       @default(1) // restore price after N units sold
+  excludedTags          Json? // string[]; null = none (MySQL JSON columns can't take a default)
+  excludedCollections   Json? // collection GIDs; null = none
+  digestEmail           String?
+  digestEnabled         Boolean   @default(true)
+  onboardingDone        Boolean   @default(false)
+  /// When the merchant ticked "I approve" in onboarding (P3.4); proof of consent.
+  onboardingCompletedAt DateTime?
+  updatedAt             DateTime  @updatedAt
 }
 
-/// One sale of a cleared item: one row per order × clearance item (P2.3).
+/// One sale of a cleared item: one row per order Ã— clearance item (P2.3).
 /// Gives "cash recovered" by date; the unique key stops a replayed webhook
 /// from counting the same order twice.
 model ClearanceSale {

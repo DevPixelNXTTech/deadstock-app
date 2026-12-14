@@ -7,7 +7,7 @@ import { authenticate } from "../shopify.server";
 import prisma from "../db.server";
 import { findDeadStock } from "../lib/deadStock.server";
 import { LIVE_ITEM_STATUSES, applyClearance } from "../lib/clearance.server";
-import { getSettingsValues } from "../lib/settings.server";
+import { getSettingsValues, isOnboarded } from "../lib/settings.server";
 import { ALLOWED_WINDOWS } from "../lib/settings";
 import {
   MAX_DISCOUNT_PCT,
@@ -57,6 +57,11 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
 
 export const action = async ({ request }: ActionFunctionArgs) => {
   const { admin, session } = await authenticate.admin(request);
+  // Hard guarantee (P3.4): no price changes before the merchant approved in onboarding,
+  // whatever the browser does.
+  if (!(await isOnboarded(session.shop))) {
+    return { error: "Finish onboarding first: the app needs your approval before it changes any price." };
+  }
   const form = await request.formData();
 
   const discountPct = Number(form.get("discountPct"));
