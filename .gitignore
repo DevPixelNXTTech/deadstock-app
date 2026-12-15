@@ -35,3 +35,5 @@ pnpm-lock.yaml
 
 # Dev email outbox (P4.3: digests are saved here when SMTP_URL is not set)
 /.emails/
+# Local no-webhook config for --use-localhost testing
+shopify.app.localhost.toml
