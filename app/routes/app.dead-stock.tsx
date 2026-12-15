@@ -22,9 +22,17 @@ import {
   toCents,
 } from "../lib/clearance";
 import { flagReason } from "../lib/flagReason";
+import { NOT_DEAD_REASONS, falseFlagRatePct, isNotDeadReason } from "../lib/feedback";
+import { getActiveMarks, markNotDead, undoNotDead } from "../lib/feedback.server";
 import { AT_RISK_AFTER_DAYS, FLAGGED_LEVELS, LEVEL_INFO, SLOW_AFTER_DAYS, STOCK_LEVELS } from "../lib/stockLevels";
 
 type FlaggedLevel = (typeof FLAGGED_LEVELS)[number];
+/** The tabs: one per listed level, plus the variants marked "not dead" (P5.4). */
+type Tab = FlaggedLevel | "MARKED";
+
+const MARK_MODAL_ID = "mark-not-dead-modal";
+const VARIANT_GID = /^gid:\/\/shopify\/ProductVariant\/\d+$/;
+const PRODUCT_GID = /^gid:\/\/shopify\/Product\/\d+$/;
 
 const MODAL_ID = "apply-clearance-modal";
 
@@ -37,11 +45,13 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
 
   // Useful on a fresh dev store, where every product is newer than the window.
   const includeNew = url.searchParams.get("includeNew") === "1";
+  const shop = session.shop;
+  const marks = await getActiveMarks(shop);
   const report = await findDeadStock(admin.graphql, windowDays, includeNew, {
     tags: settings.excludedTags,
     collectionIds: settings.excludedCollections,
+    notDeadVariantIds: [...marks.keys()],
   });
-  const shop = session.shop;
 
   const live = await prisma.clearanceItem.findMany({
     where: { shop, status: { in: LIVE_ITEM_STATUSES } },
@@ -54,6 +64,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
     shop,
     includeNew,
     onClearanceIds,
+    marks: Object.fromEntries(marks),
     defaultDiscountPct: settings.defaultDiscountPct,
     minMarginPct: settings.minMarginPct,
   };
@@ -61,12 +72,41 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
 
 export const action = async ({ request }: ActionFunctionArgs) => {
   const { admin, session } = await authenticate.admin(request);
+  const form = await request.formData();
+  const intent = form.get("intent");
+
+  // P5.4: "not dead" feedback. Changes no prices, so no onboarding gate.
+  if (intent === "markNotDead" || intent === "undoNotDead") {
+    const variantId = String(form.get("variantId") ?? "");
+    if (!VARIANT_GID.test(variantId)) return { feedbackError: "Unknown variant." };
+    if (intent === "undoNotDead") {
+      await undoNotDead(session.shop, variantId);
+      return { feedback: "undone" as const };
+    }
+    const reason = form.get("reason");
+    const productId = String(form.get("productId") ?? "");
+    const level = String(form.get("level") ?? "");
+    const windowDays = Number(form.get("windowDays"));
+    if (!isNotDeadReason(reason)) return { feedbackError: "Pick a reason." };
+    if (!PRODUCT_GID.test(productId) || !(FLAGGED_LEVELS as readonly string[]).includes(level)) {
+      return { feedbackError: "Unknown variant." };
+    }
+    await markNotDead(session.shop, {
+      variantId,
+      productId,
+      title: String(form.get("title") ?? "").slice(0, 500),
+      level,
+      reason,
+      windowDays: (ALLOWED_WINDOWS as readonly number[]).includes(windowDays) ? windowDays : 0,
+    });
+    return { feedback: "marked" as const };
+  }
+
   // Hard guarantee (P3.4): no price changes before the merchant approved in onboarding,
   // whatever the browser does.
   if (!(await isOnboarded(session.shop))) {
     return { error: "Finish onboarding first: the app needs your approval before it changes any price." };
   }
-  const form = await request.formData();
 
   const discountPct = Number(form.get("discountPct"));
   if (!isValidDiscount(discountPct)) {
@@ -103,9 +143,13 @@ function money(value: number, currency: string) {
 type CheckboxLike = HTMLElement & { checked: boolean; value: string };
 
 export default function DeadStockPage() {
-  const { report, shop, includeNew, onClearanceIds, defaultDiscountPct, minMarginPct } =
+  const { report, shop, includeNew, onClearanceIds, marks, defaultDiscountPct, minMarginPct } =
     useLoaderData<typeof loader>();
   const fetcher = useFetcher<typeof action>();
+  // Separate fetcher so marking "not dead" doesn't replace the clearance result banner.
+  const feedbackFetcher = useFetcher<typeof action>();
+  const markFormRef = useRef<HTMLFormElement>(null);
+  const [markTarget, setMarkTarget] = useState<(typeof report.flaggedVariants)[number] | null>(null);
   const shopify = useAppBridge();
   const storeHandle = shop.replace(".myshopify.com", "");
   const productUrl = (gid: string) =>
@@ -114,8 +158,16 @@ export default function DeadStockPage() {
   const onClearance = useMemo(() => new Set(onClearanceIds), [onClearanceIds]);
   const excludedTotal = report.excluded.byTag + report.excluded.byCollection;
   // Which level's table is shown (switching doesn't rescan the store).
-  const [level, setLevel] = useState<FlaggedLevel>("DEAD");
-  const rows = report.flaggedVariants.filter((v) => v.level === level);
+  const [selectedTab, setLevel] = useState<Tab>("DEAD");
+  // After undoing the last mark the "Marked" tab disappears, so fall back to Dead.
+  const level: Tab =
+    selectedTab === "MARKED" && report.markedNotDead.count === 0 ? "DEAD" : selectedTab;
+  const rows = report.flaggedVariants.filter((v) =>
+    level === "MARKED" ? v.markedNotDead : v.level === level && !v.markedNotDead,
+  );
+  const tabLabel = (t: Tab) => (t === "MARKED" ? "Marked not dead" : LEVEL_INFO[t].label);
+  const listedCount = FLAGGED_LEVELS.reduce((sum, l) => sum + report.levels[l].count, 0);
+  const falseFlagRate = falseFlagRatePct(listedCount, report.markedNotDead.count);
   const reasonContext = {
     windowDays: report.windowDays,
     scannedAt: report.scannedAt,
@@ -179,6 +231,39 @@ export default function DeadStockPage() {
       el.removeEventListener("change", onInput, true);
     };
   }, []);
+
+  // "Not dead" feedback: toast when the server confirms; the loader reloads the lists.
+  useEffect(() => {
+    if (feedbackFetcher.state !== "idle" || !feedbackFetcher.data) return;
+    const d = feedbackFetcher.data;
+    if ("feedback" in d) shopify.toast.show(d.feedback === "marked" ? "Marked as not dead" : "Listed again");
+    if ("feedbackError" in d && d.feedbackError) shopify.toast.show(d.feedbackError, { isError: true });
+  }, [feedbackFetcher.state, feedbackFetcher.data, shopify]);
+
+  const submitMark = () => {
+    if (!markTarget || !markFormRef.current) return;
+    const data = new FormData(markFormRef.current);
+    data.set("intent", "markNotDead");
+    data.set("variantId", markTarget.variantId);
+    data.set("productId", markTarget.productId);
+    data.set("title", variantLabel(markTarget));
+    data.set("level", markTarget.level);
+    data.set("windowDays", String(report.windowDays));
+    feedbackFetcher.submit(data, { method: "POST" });
+    // Drop it from the clearance selection: it's no longer listed.
+    setSelected((prev) => {
+      const next = new Set(prev);
+      next.delete(markTarget.variantId);
+      return next;
+    });
+  };
+
+  const undoMark = (variantId: string) => {
+    const data = new FormData();
+    data.set("intent", "undoNotDead");
+    data.set("variantId", variantId);
+    feedbackFetcher.submit(data, { method: "POST" });
+  };
 
   // Confirm a successful apply with a toast.
   useEffect(() => {
@@ -262,6 +347,13 @@ export default function DeadStockPage() {
             <s-text color="subdued">
               Seasonality check is off: the app needs access to orders older than 60 days to see last year&apos;s
               sales, so seasonal items may show up as dead.
+            </s-text>
+          )}
+          {report.markedNotDead.count > 0 && (
+            <s-text color="subdued">
+              {`You marked ${report.markedNotDead.count} variant${report.markedNotDead.count === 1 ? "" : "s"} as not dead` +
+                (falseFlagRate == null ? "." : ` (${falseFlagRate}% of what we listed).`) +
+                " They aren't counted as dead stock or cleared automatically. Your feedback helps us improve detection."}
             </s-text>
           )}
           <s-stack direction="inline" gap="large">
@@ -376,7 +468,10 @@ export default function DeadStockPage() {
         </s-stack>
       </s-section>
 
-      <s-section heading={`${LEVEL_INFO[level].label} stock, highest value first`} padding="none">
+      <s-section
+        heading={level === "MARKED" ? "Marked not dead by you" : `${tabLabel(level)} stock, highest value first`}
+        padding="none"
+      >
         <s-box padding="base">
           <s-stack direction="inline" gap="small-200">
             {FLAGGED_LEVELS.map((l) => (
@@ -389,11 +484,22 @@ export default function DeadStockPage() {
                 {`${LEVEL_INFO[l].label} (${report.levels[l].count})`}
               </s-button>
             ))}
+            {report.markedNotDead.count > 0 && (
+              <s-button
+                variant={level === "MARKED" ? "primary" : "secondary"}
+                onClick={() => setLevel("MARKED")}
+                accessibilityLabel="Show variants you marked as not dead"
+              >
+                {`Marked not dead (${report.markedNotDead.count})`}
+              </s-button>
+            )}
           </s-stack>
         </s-box>
         {rows.length === 0 ? (
           <s-box padding="base">
-            <s-paragraph>{`No ${LEVEL_INFO[level].label.toLowerCase()} stock found for this window.`}</s-paragraph>
+            <s-paragraph>
+              {level === "MARKED" ? "Nothing marked as not dead." : `No ${tabLabel(level).toLowerCase()} stock found for this window.`}
+            </s-paragraph>
           </s-box>
         ) : (
           <div ref={tableRef}>
@@ -414,7 +520,9 @@ export default function DeadStockPage() {
                 {rows.map((v) => (
                   <s-table-row key={v.variantId}>
                     <s-table-cell>
-                      {onClearance.has(v.variantId) ? (
+                      {v.markedNotDead ? (
+                        "—"
+                      ) : onClearance.has(v.variantId) ? (
                         <s-badge tone="info">On clearance</s-badge>
                       ) : (
                         <s-checkbox value={v.variantId} accessibilityLabel={`Select ${variantLabel(v)}`} />
@@ -432,6 +540,34 @@ export default function DeadStockPage() {
                             </s-text>
                           )}
                           <s-text>{flagReason(v, reasonContext)}</s-text>
+                          {v.markedNotDead ? (
+                            <s-stack direction="inline" gap="small-200" alignItems="center">
+                              <s-text color="subdued">
+                                {`You marked it not dead on ${shortDate(marks[v.variantId]?.markedAt ?? report.scannedAt)}: ` +
+                                  (NOT_DEAD_REASONS[marks[v.variantId]?.reason as keyof typeof NOT_DEAD_REASONS] ?? "no reason given") +
+                                  "."}
+                              </s-text>
+                              <s-button
+                                variant="tertiary"
+                                onClick={() => undoMark(v.variantId)}
+                                accessibilityLabel={`List ${variantLabel(v)} again`}
+                              >
+                                Undo
+                              </s-button>
+                            </s-stack>
+                          ) : (
+                            <s-stack direction="inline">
+                              <s-button
+                                variant="tertiary"
+                                commandFor={MARK_MODAL_ID}
+                                command="--show"
+                                onClick={() => setMarkTarget(v)}
+                                accessibilityLabel={`Mark ${variantLabel(v)} as not dead`}
+                              >
+                                Not dead?
+                              </s-button>
+                            </s-stack>
+                          )}
                         </s-stack>
                       </div>
                     </s-table-cell>
@@ -452,6 +588,32 @@ export default function DeadStockPage() {
           </div>
         )}
       </s-section>
+
+      <s-modal id={MARK_MODAL_ID} heading="Mark as not dead?">
+        <form ref={markFormRef} onSubmit={(e) => e.preventDefault()}>
+          <s-stack direction="block" gap="base">
+            <s-paragraph>
+              {markTarget ? `${variantLabel(markTarget)} ` : "This variant "}
+              won&apos;t be listed as {markTarget ? LEVEL_INFO[markTarget.level].label.toLowerCase() : "dead"} stock, won&apos;t be
+              cleared automatically and won&apos;t count in the weekly email. You can undo this in the &quot;Marked not
+              dead&quot; tab.
+            </s-paragraph>
+            <s-select label="Why isn't it dead?" name="reason" value="SELLS_ELSEWHERE">
+              {Object.entries(NOT_DEAD_REASONS).map(([value, label]) => (
+                <s-option key={value} value={value} defaultSelected={value === "SELLS_ELSEWHERE" || undefined}>
+                  {label}
+                </s-option>
+              ))}
+            </s-select>
+          </s-stack>
+        </form>
+        <s-button slot="primary-action" variant="primary" commandFor={MARK_MODAL_ID} command="--hide" onClick={submitMark}>
+          Mark as not dead
+        </s-button>
+        <s-button slot="secondary-actions" commandFor={MARK_MODAL_ID} command="--hide">
+          Cancel
+        </s-button>
+      </s-modal>
 
       <s-modal id={MODAL_ID} heading={`Apply ${discountPct}% clearance?`}>
         <s-stack direction="block" gap="base">

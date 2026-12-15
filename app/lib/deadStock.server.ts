@@ -51,6 +51,8 @@ export interface DeadVariant {
 	sellThroughPct: number;
 	/** Units sold in last year's season (P5.2); 0 when not checked. */
 	lastSeasonUnits: number;
+	/** The merchant marked it "not dead" (P5.4): listed separately, never in deadVariants. */
+	markedNotDead: boolean;
 }
 
 /** Same shape for every level; `DeadVariant` is kept as the name used by the dead-stock code. */
@@ -60,6 +62,8 @@ export type StockVariant = DeadVariant;
 export interface Exclusions {
 	tags: string[];
 	collectionIds: string[];
+	/** Variants the merchant marked "not dead" (P5.4). */
+	notDeadVariantIds?: string[];
 }
 
 export interface DeadStockReport {
@@ -73,8 +77,10 @@ export interface DeadStockReport {
 	deadVariants: DeadVariant[];
 	/** Dead, at-risk and slow variants: by level, then highest value first. */
 	flaggedVariants: StockVariant[];
-	/** Count and value at retail for every level, healthy included. */
+	/** Count and value at retail for every level, healthy included (marked variants not counted). */
 	levels: Record<StockLevel, { count: number; value: number }>;
+	/** Variants that would be listed, but the merchant marked "not dead" (P5.4). */
+	markedNotDead: { count: number; value: number };
 	/** Value tied up in dead stock. */
 	totalTiedUpValue: number;
 	currencyCode: string;
@@ -266,6 +272,8 @@ export async function findDeadStock(
 	// Shopify treats tags case-insensitively, so do we.
 	const excludedTags = new Set(exclusions.tags.map((t) => t.toLowerCase()));
 	const excluded = { byTag: 0, byCollection: 0 };
+	const notDead = new Set(exclusions.notDeadVariantIds ?? []);
+	const markedNotDead = { count: 0, value: 0 };
 
 	const flaggedVariants: StockVariant[] = [];
 	const levels = Object.fromEntries(STOCK_LEVELS.map((l) => [l, { count: 0, value: 0 }])) as DeadStockReport["levels"];
@@ -322,9 +330,15 @@ export async function findDeadStock(
 
 			const price = Number(v.price);
 			const tiedUpValue = Math.round(price * qty * 100) / 100;
-			levels[health.level].count++;
-			levels[health.level].value += tiedUpValue;
-			if (!flagged.has(health.level)) continue;
+			const marked = notDead.has(v.id) && flagged.has(health.level);
+			if (marked) {
+				markedNotDead.count++;
+				markedNotDead.value += tiedUpValue;
+			} else {
+				levels[health.level].count++;
+				levels[health.level].value += tiedUpValue;
+				if (!flagged.has(health.level)) continue;
+			}
 
 			const cost = v.inventoryItem?.unitCost?.amount;
 			flaggedVariants.push({
@@ -341,6 +355,7 @@ export async function findDeadStock(
 				unitsSold,
 				...health,
 				lastSeasonUnits: 0,
+				markedNotDead: marked,
 			});
 		}
 
@@ -360,7 +375,7 @@ export async function findDeadStock(
 	let seasonTruncated = false;
 	if (await hasAllOrdersAccess(graphql)) {
 		seasonality.status = "ON";
-		const dead = flaggedVariants.filter((v) => v.level === "DEAD");
+		const dead = flaggedVariants.filter((v) => v.level === "DEAD" && !v.markedNotDead);
 		if (dead.length > 0) {
 			const lastSeason = await getUnitsSold(
 				graphql,
@@ -384,7 +399,8 @@ export async function findDeadStock(
 	const levelOrder = (l: StockLevel) => STOCK_LEVELS.indexOf(l);
 	flaggedVariants.sort((a, b) => levelOrder(a.level) - levelOrder(b.level) || b.tiedUpValue - a.tiedUpValue);
 	for (const l of STOCK_LEVELS) levels[l].value = Math.round(levels[l].value * 100) / 100;
-	const deadVariants = flaggedVariants.filter((v) => v.level === "DEAD");
+	markedNotDead.value = Math.round(markedNotDead.value * 100) / 100;
+	const deadVariants = flaggedVariants.filter((v) => v.level === "DEAD" && !v.markedNotDead);
 	const totalTiedUpValue = levels.DEAD.value;
 
 	return {
@@ -396,6 +412,7 @@ export async function findDeadStock(
 		deadVariants,
 		flaggedVariants,
 		levels,
+		markedNotDead,
 		totalTiedUpValue,
 		currencyCode,
 		truncated: ordersTruncated || variantsTruncated || collectionsTruncated || seasonTruncated,

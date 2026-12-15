@@ -16,6 +16,8 @@ import prisma from "../db.server";
 import { unauthenticated } from "../shopify.server";
 import { findDeadStock, type AdminGraphql } from "../lib/deadStock.server";
 import { getSettingsValues } from "../lib/settings.server";
+import { getActiveMarks } from "../lib/feedback.server";
+import { FLAGGED_LEVELS } from "../lib/stockLevels";
 import { numericId, sendWeeklyDigestIfDue, type DigestOutcome } from "../lib/digest.server";
 import type { SendEmail } from "../lib/email.server";
 import { runAutoRule, type AutoRuleOutcome } from "../lib/autoRule.server";
@@ -77,6 +79,7 @@ export async function scanShop(
 		const report = await findDeadStock(graphql, settings.windowDays, false, {
 			tags: settings.excludedTags,
 			collectionIds: settings.excludedCollections,
+			notDeadVariantIds: [...(await getActiveMarks(shop)).keys()],
 		});
 		const scanRun = await prisma.scanRun.create({
 			data: {
@@ -89,6 +92,9 @@ export async function scanShop(
 				variantsChecked: report.variantsInStock,
 				truncated: report.truncated,
 				deadVariantIds: report.deadVariants.map((v) => numericId(v.variantId)),
+				// P5.4 quality metric: listed vs. marked "not dead" by the merchant.
+				flaggedCount: FLAGGED_LEVELS.reduce((sum, l) => sum + report.levels[l].count, 0),
+				markedNotDeadCount: report.markedNotDead.count,
 			},
 		});
 		const autoRule = await runAutoRule({ shop, graphql, report, apply });

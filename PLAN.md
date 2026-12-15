@@ -186,7 +186,7 @@ Each task: **what to build** → **done when** (acceptance test you can do by ha
 - [ ] **P5.2 Seasonality guard** – don't flag items that sold in the same season last year (needs `read_all_orders`; request it).
   *Code done (2026-12-15); goes live once Shopify approves `read_all_orders`: request it in the Partner Dashboard, then add it to `scopes` in `shopify.app.toml`. Tick after testing with the scope.*
 - [x] **P5.3 "Why flagged" reason** on every row.
-- [ ] **P5.4 False-flag tracking** – merchant can mark "not dead"; track the rate as our quality metric.
+- [x] **P5.4 False-flag tracking** – merchant can mark "not dead"; track the rate as our quality metric.
 
 ### Phase 6 – Billing & plans
 - [ ] **P6.1** Plans via Shopify Billing API (`billing.require` / `billing.request`):
@@ -324,6 +324,11 @@ Each task: **what to build** → **done when** (acceptance test you can do by ha
 | 2026-12-15 | "Why flagged" is one plain sentence per row built from the same numbers that set the level (sales, stock, days left, threshold, last season's sales), in shared `flagReason.ts` | Merchants can check the logic instead of trusting a badge; reusable in emails/exports |
 | 2026-12-15 | Reason text uses the scan time from the report and UTC dates, not the browser clock | Server and browser render identical text (no hydration mismatch) |
 | 2026-12-15 | Variant and SKU moved into the product cell, with the reason under it | Room for the sentence without an extra wide column |
+| 2026-12-15 | "Not dead?" marks are per variant and stay until the merchant undoes them (no expiry); one reason from a fixed list (sells elsewhere, seasonal, new/pre-order, bundle/part, other) | Simple to explain; fixed reasons can be counted to find which detection rule misfires |
+| 2026-12-15 | Marked variants drop out of the levels, `deadVariants`, the auto rule, the digest and the trend; they're listed in their own "Marked not dead" tab | A merchant who says "not dead" must never see the app mark it down |
+| 2026-12-15 | False-flag rate = marked ÷ (listed + marked), shown on the page; each `ScanRun` stores `flaggedCount` and `markedNotDeadCount` | Our detection-quality metric, per shop and over time |
+| 2026-12-15 | `FlagFeedback` rows keep the level, reason sentence and window at the time of marking; undo sets `undoneAt`, the row is kept | Lets us study false flags later without guessing what the app showed |
+| 2026-12-15 | Marking/unmarking works before onboarding is finished | It changes no prices |
 
 ## 8. Open questions
 

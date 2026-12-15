@@ -131,7 +131,29 @@ model ScanRun {
   truncated       Boolean
   /// Numeric variant IDs that were dead in this scan (P4.3: "new dead items" in the digest).
   deadVariantIds  Json?
+  /// P5.4 quality metric: variants listed (dead, at risk, slow, seasonal) and how many of those the merchant marked "not dead".
+  flaggedCount       Int     @default(0)
+  markedNotDeadCount Int     @default(0)
   createdAt       DateTime @default(now())
 
   @@index([shop, createdAt])
+}
+
+/// The merchant said a listed variant is "not dead" (P5.4). Active while undoneAt is null.
+/// Rows are kept after undo, so the false-flag rate and reasons can be analysed.
+model FlagFeedback {
+  id        String    @id @default(cuid())
+  shop      String
+  variantId String
+  productId String
+  title     String    @db.Text
+  /// Level the app gave it when the merchant disagreed (DEAD, AT_RISK, SLOW, SEASONAL).
+  level     String
+  /// SELLS_ELSEWHERE | SEASONAL | NEW_OR_PREORDER | BUNDLE_OR_PART | OTHER
+  reason    String
+  windowDays Int
+  createdAt DateTime  @default(now())
+  undoneAt  DateTime?
+
+  @@index([shop, variantId, undoneAt])
 }
