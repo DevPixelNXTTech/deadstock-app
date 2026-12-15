@@ -24,6 +24,7 @@
  */
 
 import { classify, FLAGGED_LEVELS, lastYearSeason, STOCK_LEVELS, type StockLevel } from "./stockLevels";
+import { summarizeByLocation, type LocationStock, type LocationSummary } from "./locations";
 
 export type AdminGraphql = (
 	query: string,
@@ -53,6 +54,8 @@ export interface DeadVariant {
 	lastSeasonUnits: number;
 	/** The merchant marked it "not dead" (P5.4): listed separately, never in deadVariants. */
 	markedNotDead: boolean;
+	/** Stock per location (P5.5); empty unless asked for and the shop has 2+ locations. */
+	byLocation: LocationStock[];
 }
 
 /** Same shape for every level; `DeadVariant` is kept as the name used by the dead-stock code. */
@@ -93,6 +96,18 @@ export interface DeadStockReport {
 	 * read_all_orders, so orders from last year can't be read.
 	 */
 	seasonality: { status: "ON" | "NO_ACCESS"; from: string; to: string; ordersScanned: number };
+	/**
+	 * Where flagged stock sits (P5.5), biggest dead value first. Empty unless
+	 * `withLocations` was asked for and the shop has 2+ locations.
+	 */
+	locations: LocationSummary[];
+	/** A variant is stocked at more locations than we read, so location numbers are low. */
+	locationsPartial: boolean;
+}
+
+export interface ScanOptions {
+	/** Read stock per location for listed variants (dead stock page only; costs extra requests). */
+	withLocations?: boolean;
 }
 
 // Keep each request well under Shopify's 1,000-point query cost limit.
@@ -134,6 +149,32 @@ const VARIANTS_QUERY = `#graphql
       }
     }
   }`;
+
+// Stock per location: ~1 cost point per variant (measured on the dev store).
+const LOCATION_BATCH_SIZE = 100;
+const LEVELS_PER_VARIANT = 20;
+
+const LOCATIONS_COUNT_QUERY = `#graphql
+  query LocationsCount { locationsCount { count } }`;
+
+const STOCK_BY_LOCATION_QUERY = `#graphql
+  query StockByLocation($ids: [ID!]!, $levels: Int!) {
+    nodes(ids: $ids) {
+      ... on ProductVariant {
+        id
+        inventoryItem {
+          inventoryLevels(first: $levels) {
+            pageInfo { hasNextPage }
+            nodes { location { id } quantities(names: ["available"]) { quantity } }
+          }
+        }
+      }
+    }
+  }`;
+
+// Needs `read_locations`; without it the names fall back to "Location <id>".
+const LOCATION_NAMES_QUERY = `#graphql
+  query LocationNames($ids: [ID!]!) { nodes(ids: $ids) { ... on Location { id name } } }`;
 
 const ACCESS_SCOPES_QUERY = `#graphql
   query AppAccessScopes { currentAppInstallation { accessScopes { handle } } }`;
@@ -222,6 +263,60 @@ async function getUnitsSold(graphql: AdminGraphql, search: string) {
 	return { sold, ordersScanned, truncated };
 }
 
+/**
+ * Fill `byLocation` for each variant and return location names.
+ * Skipped (returns null) when the shop has a single location.
+ */
+async function loadStockByLocation(graphql: AdminGraphql, variants: StockVariant[]) {
+	const { locationsCount } = await run<{ locationsCount: { count: number } | null }>(graphql, LOCATIONS_COUNT_QUERY, {});
+	if (!locationsCount || locationsCount.count < 2) return null;
+
+	const byId = new Map(variants.map((v) => [v.variantId, v]));
+	const ids = [...byId.keys()];
+	let partial = false;
+	for (let i = 0; i < ids.length; i += LOCATION_BATCH_SIZE) {
+		type Data = {
+			nodes: ({
+				id: string;
+				inventoryItem: {
+					inventoryLevels: {
+						pageInfo: { hasNextPage: boolean };
+						nodes: { location: { id: string } | null; quantities: { quantity: number }[] }[];
+					};
+				} | null;
+			} | null)[];
+		};
+		const data = await run<Data>(graphql, STOCK_BY_LOCATION_QUERY, {
+			ids: ids.slice(i, i + LOCATION_BATCH_SIZE),
+			levels: LEVELS_PER_VARIANT,
+		});
+		for (const node of data.nodes) {
+			const v = node && byId.get(node.id);
+			const levels = node?.inventoryItem?.inventoryLevels;
+			if (!v || !levels) continue;
+			if (levels.pageInfo.hasNextPage) partial = true;
+			v.byLocation = levels.nodes
+				.map((l) => ({ locationId: l.location?.id ?? "", available: Number(l.quantities[0]?.quantity) || 0 }))
+				.filter((l) => l.locationId && l.available > 0)
+				.sort((a, b) => b.available - a.available);
+		}
+	}
+
+	const names = new Map<string, string>();
+	const locationIds = [...new Set(variants.flatMap((v) => v.byLocation.map((l) => l.locationId)))];
+	try {
+		for (let i = 0; i < locationIds.length; i += LOCATION_BATCH_SIZE) {
+			type Data = { nodes: ({ id: string; name: string } | null)[] };
+			const data = await run<Data>(graphql, LOCATION_NAMES_QUERY, { ids: locationIds.slice(i, i + LOCATION_BATCH_SIZE) });
+			for (const n of data.nodes) if (n?.id && n.name) names.set(n.id, n.name);
+		}
+	} catch (e) {
+		// Usually a missing read_locations scope (not yet re-approved); IDs are shown instead.
+		console.warn("Location names unavailable:", e instanceof Error ? e.message : String(e));
+	}
+	return { names, partial };
+}
+
 /** IDs of every product in the excluded collections. Deleted collections are ignored. */
 async function getProductIdsInCollections(graphql: AdminGraphql, collectionIds: string[]) {
 	const productIds = new Set<string>();
@@ -256,6 +351,7 @@ export async function findDeadStock(
 	windowDays: number,
 	includeNewProducts = false,
 	exclusions: Exclusions = { tags: [], collectionIds: [] },
+	options: ScanOptions = {},
 ): Promise<DeadStockReport> {
 	const since = new Date(Date.now() - windowDays * 24 * 60 * 60 * 1000);
 	const sinceIso = since.toISOString();
@@ -356,6 +452,7 @@ export async function findDeadStock(
 				...health,
 				lastSeasonUnits: 0,
 				markedNotDead: marked,
+				byLocation: [],
 			});
 		}
 
@@ -396,6 +493,17 @@ export async function findDeadStock(
 		}
 	}
 
+	// Multi-location view (P5.5): only for the listed variants, never for healthy ones.
+	let locations: LocationSummary[] = [];
+	let locationsPartial = false;
+	if (options.withLocations && flaggedVariants.length > 0) {
+		const stock = await loadStockByLocation(graphql, flaggedVariants);
+		if (stock) {
+			locations = summarizeByLocation(flaggedVariants, stock.names);
+			locationsPartial = stock.partial;
+		}
+	}
+
 	const levelOrder = (l: StockLevel) => STOCK_LEVELS.indexOf(l);
 	flaggedVariants.sort((a, b) => levelOrder(a.level) - levelOrder(b.level) || b.tiedUpValue - a.tiedUpValue);
 	for (const l of STOCK_LEVELS) levels[l].value = Math.round(levels[l].value * 100) / 100;
@@ -418,5 +526,7 @@ export async function findDeadStock(
 		truncated: ordersTruncated || variantsTruncated || collectionsTruncated || seasonTruncated,
 		excluded,
 		seasonality,
+		locations,
+		locationsPartial,
 	};
 }

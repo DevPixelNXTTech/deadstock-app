@@ -187,6 +187,8 @@ Each task: **what to build** → **done when** (acceptance test you can do by ha
   *Code done (2026-12-15); goes live once Shopify approves `read_all_orders`: request it in the Partner Dashboard, then add it to `scopes` in `shopify.app.toml`. Tick after testing with the scope.*
 - [x] **P5.3 "Why flagged" reason** on every row.
 - [x] **P5.4 False-flag tracking** – merchant can mark "not dead"; track the rate as our quality metric.
+- [ ] **P5.5 Multi-location visibility** – where flagged stock sits: per-location totals, a location filter, and the per-location split on every row.
+  *Code done and checked against the dev store's 3 locations (2026-12-15); browser check pending (Cloudflare quick tunnels were down). Tick after seeing the page.*
 
 ### Phase 6 – Billing & plans
 - [ ] **P6.1** Plans via Shopify Billing API (`billing.require` / `billing.request`):
@@ -329,10 +331,16 @@ Each task: **what to build** → **done when** (acceptance test you can do by ha
 | 2026-12-15 | False-flag rate = marked ÷ (listed + marked), shown on the page; each `ScanRun` stores `flaggedCount` and `markedNotDeadCount` | Our detection-quality metric, per shop and over time |
 | 2026-12-15 | `FlagFeedback` rows keep the level, reason sentence and window at the time of marking; undo sets `undoneAt`, the row is kept | Lets us study false flags later without guessing what the app showed |
 | 2026-12-15 | Marking/unmarking works before onboarding is finished | It changes no prices |
+| 2026-12-15 | P5.5 multi-location = where flagged stock sits (stock per location, value = price × units there), not per-location sales | Stock per location only needs `read_inventory`; sales per location would need fulfillment locations on every order (unfulfilled orders have none) and a much heavier orders query |
+| 2026-12-15 | Added `read_locations` scope (location names only) | `InventoryLevel.location.name` is refused without it (docs say `read_inventory` is enough; the live API disagrees). Standard scope, no Shopify approval; auto-granted on the dev store. Without it the page shows "Location <id>" |
+| 2026-12-15 | Stock per location is read in a second pass, only for listed variants and only when the shop has 2+ locations (`locationsCount`); dead stock page only, not the daily job | Adding levels to the main variants query would break the 1,000-point limit; `nodes(ids:)` costs ~1 point per variant (measured) |
+| 2026-12-15 | Up to 20 locations per variant; more → "totals may be low" note | Covers almost every SMB; the note keeps it honest |
+| 2026-12-15 | Picking a location filters the list and shows units/value there; clearance still changes the one Shopify price, and the page says so | Shopify prices are per variant, not per location |
 
 ## 8. Open questions
 
 - Final app name (Idlo? Stalo? Clearo?) and domain — dev app currently "clearance - local"
 - Email provider for the digest *(P4.3: any SMTP provider works; pick one before deploy and set up SPF/DKIM for the sending domain)*
 - Should auto-rules be Starter or Growth only?
+- Per-location sales ("dead in Warehouse B, selling in Store A")? Needs fulfillment/POS locations per order; decide after beta feedback (P5.5 shows stock per location only).
 - Do we support stores with multiple currencies / markets in v1? *(P1.6: percentage price lists work; fixed market prices are skipped. Applying to fixed prices too would need `write_markets` / price list updates.)*

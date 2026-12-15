@@ -31,7 +31,7 @@ Explain React/TypeScript/Prisma concepts with Laravel equivalents where it helps
   and no order in the window → dead. Sorted by tied-up value (price × qty, i.e. retail value).
 - `app/routes/app.dead-stock.tsx` – Dead stock page; 30/45/60-day window; "Include new products (for testing)" toggle.
 - `app/routes/app.tsx` – nav (Home, Dead stock). Template "Additional page" removed.
-- Scopes: `write_products,read_orders,read_inventory`.
+- Scopes: `write_products,read_orders,read_inventory,read_locations`.
 - App runs on the dev store via `npm run dev`. Prisma switched to MySQL/MariaDB; project is in git.
 
 ## Known limits / constraints

@@ -24,6 +24,7 @@ import {
 import { flagReason } from "../lib/flagReason";
 import { NOT_DEAD_REASONS, falseFlagRatePct, isNotDeadReason } from "../lib/feedback";
 import { getActiveMarks, markNotDead, undoNotDead } from "../lib/feedback.server";
+import { valueAt } from "../lib/locations";
 import { AT_RISK_AFTER_DAYS, FLAGGED_LEVELS, LEVEL_INFO, SLOW_AFTER_DAYS, STOCK_LEVELS } from "../lib/stockLevels";
 
 type FlaggedLevel = (typeof FLAGGED_LEVELS)[number];
@@ -51,7 +52,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
     tags: settings.excludedTags,
     collectionIds: settings.excludedCollections,
     notDeadVariantIds: [...marks.keys()],
-  });
+  }, { withLocations: true });
 
   const live = await prisma.clearanceItem.findMany({
     where: { shop, status: { in: LIVE_ITEM_STATUSES } },
@@ -162,9 +163,18 @@ export default function DeadStockPage() {
   // After undoing the last mark the "Marked" tab disappears, so fall back to Dead.
   const level: Tab =
     selectedTab === "MARKED" && report.markedNotDead.count === 0 ? "DEAD" : selectedTab;
-  const rows = report.flaggedVariants.filter((v) =>
-    level === "MARKED" ? v.markedNotDead : v.level === level && !v.markedNotDead,
-  );
+  // Location filter (P5.5); "" = all locations.
+  const [locationId, setLocationId] = useState("");
+  const locationRef = useRef<HTMLDivElement>(null);
+  const locationName = (id: string) => report.locations.find((l) => l.id === id)?.name ?? "";
+  const atLocation = (v: (typeof report.flaggedVariants)[number]) =>
+    !locationId || v.byLocation.some((l) => l.locationId === locationId);
+  const inTab = (v: (typeof report.flaggedVariants)[number], t: Tab) =>
+    t === "MARKED" ? v.markedNotDead : v.level === t && !v.markedNotDead;
+  const tabCount = (t: Tab) => report.flaggedVariants.filter((v) => inTab(v, t) && atLocation(v)).length;
+  const rows = report.flaggedVariants.filter((v) => inTab(v, level) && atLocation(v));
+  // With a location picked, biggest value at that location first.
+  if (locationId) rows.sort((a, b) => valueAt(b, locationId) - valueAt(a, locationId));
   const tabLabel = (t: Tab) => (t === "MARKED" ? "Marked not dead" : LEVEL_INFO[t].label);
   const listedCount = FLAGGED_LEVELS.reduce((sum, l) => sum + report.levels[l].count, 0);
   const falseFlagRate = falseFlagRatePct(listedCount, report.markedNotDead.count);
@@ -231,6 +241,15 @@ export default function DeadStockPage() {
       el.removeEventListener("change", onInput, true);
     };
   }, []);
+
+  // Location filter: s-select fires a native "change" event (React 18 doesn't wire onChange).
+  useEffect(() => {
+    const el = locationRef.current;
+    if (!el) return;
+    const onChange = (event: Event) => setLocationId((event.target as HTMLElement & { value: string }).value ?? "");
+    el.addEventListener("change", onChange, true);
+    return () => el.removeEventListener("change", onChange, true);
+  }, [report.locations.length]);
 
   // "Not dead" feedback: toast when the server confirms; the loader reloads the lists.
   useEffect(() => {
@@ -380,6 +399,48 @@ export default function DeadStockPage() {
         </s-stack>
       </s-section>
 
+      {report.locations.length > 0 && (
+        <s-section heading="Where it sits" padding="none">
+          <s-box padding="base">
+            <s-paragraph>
+              Listed stock per location, valued at retail (price × units held there). Pick a location in the list below
+              to see only what it holds.
+            </s-paragraph>
+          </s-box>
+          <s-table>
+            <s-table-header-row>
+              <s-table-header listSlot="primary">Location</s-table-header>
+              {FLAGGED_LEVELS.map((l) => (
+                <s-table-header key={l} format="currency">
+                  {LEVEL_INFO[l].label}
+                </s-table-header>
+              ))}
+            </s-table-header-row>
+            <s-table-body>
+              {report.locations.map((loc) => (
+                <s-table-row key={loc.id}>
+                  <s-table-cell>{loc.name}</s-table-cell>
+                  {FLAGGED_LEVELS.map((l) => (
+                    <s-table-cell key={l}>
+                      {loc.levels[l].count === 0
+                        ? "—"
+                        : `${money(loc.levels[l].value, report.currencyCode)} (${loc.levels[l].count})`}
+                    </s-table-cell>
+                  ))}
+                </s-table-row>
+              ))}
+            </s-table-body>
+          </s-table>
+          {report.locationsPartial && (
+            <s-box padding="base">
+              <s-text color="subdued">
+                Some variants are stocked at more locations than one scan reads, so these totals may be low.
+              </s-text>
+            </s-box>
+          )}
+        </s-section>
+      )}
+
       {error && (
         <s-banner tone="critical" heading="Clearance not applied">
           {error}
@@ -473,6 +534,26 @@ export default function DeadStockPage() {
         padding="none"
       >
         <s-box padding="base">
+          <s-stack direction="block" gap="base">
+            {report.locations.length > 0 && (
+              <div ref={locationRef} style={{ maxWidth: 320 }}>
+                <s-select label="Location" name="location" value={locationId}>
+                  <s-option value="" defaultSelected={locationId === "" || undefined}>
+                    All locations
+                  </s-option>
+                  {report.locations.map((loc) => (
+                    <s-option key={loc.id} value={loc.id} defaultSelected={locationId === loc.id || undefined}>
+                      {loc.name}
+                    </s-option>
+                  ))}
+                </s-select>
+              </div>
+            )}
+            {locationId && (
+              <s-text color="subdued">
+                {`Showing stock held at ${locationName(locationId)}. Prices are the same at every location, so a clearance lowers the price everywhere.`}
+              </s-text>
+            )}
           <s-stack direction="inline" gap="small-200">
             {FLAGGED_LEVELS.map((l) => (
               <s-button
@@ -481,7 +562,7 @@ export default function DeadStockPage() {
                 onClick={() => setLevel(l)}
                 accessibilityLabel={`Show ${LEVEL_INFO[l].label.toLowerCase()} stock`}
               >
-                {`${LEVEL_INFO[l].label} (${report.levels[l].count})`}
+                {`${LEVEL_INFO[l].label} (${tabCount(l)})`}
               </s-button>
             ))}
             {report.markedNotDead.count > 0 && (
@@ -490,15 +571,18 @@ export default function DeadStockPage() {
                 onClick={() => setLevel("MARKED")}
                 accessibilityLabel="Show variants you marked as not dead"
               >
-                {`Marked not dead (${report.markedNotDead.count})`}
+                {`Marked not dead (${tabCount("MARKED")})`}
               </s-button>
             )}
+          </s-stack>
           </s-stack>
         </s-box>
         {rows.length === 0 ? (
           <s-box padding="base">
             <s-paragraph>
-              {level === "MARKED" ? "Nothing marked as not dead." : `No ${tabLabel(level).toLowerCase()} stock found for this window.`}
+              {level === "MARKED"
+                ? `Nothing marked as not dead${locationId ? " at this location" : ""}.`
+                : `No ${tabLabel(level).toLowerCase()} stock found${locationId ? " at this location" : ""} for this window.`}
             </s-paragraph>
           </s-box>
         ) : (
@@ -507,14 +591,14 @@ export default function DeadStockPage() {
               <s-table-header-row>
                 <s-table-header>Select</s-table-header>
                 <s-table-header listSlot="primary">Product and why it&apos;s listed</s-table-header>
-                <s-table-header format="numeric">In stock</s-table-header>
+                <s-table-header format="numeric">{locationId ? "In stock here" : "In stock"}</s-table-header>
                 <s-table-header format="currency">Price</s-table-header>
                 <s-table-header format="currency">Cost</s-table-header>
                 <s-table-header format="numeric">{`Sold (${report.windowDays}d)`}</s-table-header>
                 <s-table-header format="numeric">Stock lasts</s-table-header>
                 <s-table-header format="numeric">Sell-through</s-table-header>
                 {level === "SEASONAL" && <s-table-header format="numeric">Sold last season</s-table-header>}
-                <s-table-header format="currency">Value tied up</s-table-header>
+                <s-table-header format="currency">{locationId ? "Value tied up here" : "Value tied up"}</s-table-header>
               </s-table-header-row>
               <s-table-body>
                 {rows.map((v) => (
@@ -540,6 +624,11 @@ export default function DeadStockPage() {
                             </s-text>
                           )}
                           <s-text>{flagReason(v, reasonContext)}</s-text>
+                          {!locationId && v.byLocation.length > 1 && (
+                            <s-text color="subdued">
+                              {v.byLocation.map((l) => `${locationName(l.locationId)}: ${l.available}`).join(" · ")}
+                            </s-text>
+                          )}
                           {v.markedNotDead ? (
                             <s-stack direction="inline" gap="small-200" alignItems="center">
                               <s-text color="subdued">
@@ -571,7 +660,11 @@ export default function DeadStockPage() {
                         </s-stack>
                       </div>
                     </s-table-cell>
-                    <s-table-cell>{v.quantity}</s-table-cell>
+                    <s-table-cell>
+                      {locationId
+                        ? `${v.byLocation.find((l) => l.locationId === locationId)?.available ?? 0} of ${v.quantity}`
+                        : v.quantity}
+                    </s-table-cell>
                     <s-table-cell>{money(v.price, report.currencyCode)}</s-table-cell>
                     <s-table-cell>{v.unitCost == null ? "—" : money(v.unitCost, report.currencyCode)}</s-table-cell>
                     <s-table-cell>{v.unitsSold}</s-table-cell>
@@ -579,7 +672,9 @@ export default function DeadStockPage() {
                     <s-table-cell>{`${v.sellThroughPct}%`}</s-table-cell>
                     {level === "SEASONAL" && <s-table-cell>{v.lastSeasonUnits}</s-table-cell>}
                     <s-table-cell>
-                      <s-badge tone={LEVEL_INFO[v.level].tone}>{money(v.tiedUpValue, report.currencyCode)}</s-badge>
+                      <s-badge tone={LEVEL_INFO[v.level].tone}>
+                        {money(locationId ? valueAt(v, locationId) : v.tiedUpValue, report.currencyCode)}
+                      </s-badge>
                     </s-table-cell>
                   </s-table-row>
                 ))}
