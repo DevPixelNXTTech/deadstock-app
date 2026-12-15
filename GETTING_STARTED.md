@@ -46,6 +46,26 @@ On the server (crontab of the app user, server time):
   shown as `Local:` in `npm run dev`).
 - Only call it via `127.0.0.1`; also block `/internal/` in Nginx so it isn't reachable from outside.
 
+## Weekly email digest
+
+After a shop's daily scan, a summary email is sent if the merchant left **Send a weekly summary**
+on and a week has passed since the last one (`app/lib/digest.server.ts`). It goes to the
+**Send to** address in Settings, or the store owner's email if that is empty. Contents: new dead
+variants since last week, value tied up, cash recovered, with links back into the app.
+
+Set in `.env` on the server (any SMTP provider: Resend, Postmark, Amazon SES, Brevo…):
+```
+SMTP_URL=smtps://USER:PASSWORD@smtp.example.com:465
+EMAIL_FROM="Dead Stock Clearance <reports@yourdomain.com>"
+```
+- Use a domain you control for `EMAIL_FROM` and add the provider's SPF/DKIM records, or the
+  emails land in spam.
+- Without `SMTP_URL` in development, emails are **not sent**; they are saved to `.emails/`
+  (an `.html` to open in a browser and an `.eml`). In production a missing `SMTP_URL` is logged
+  as a failed digest and retried at the next daily scan.
+- The app log shows one line per shop: `[daily-scan] <shop>: digest sent | skipped (...) | FAILED ...`.
+- Links in the email use `SHOPIFY_API_KEY` (or `SHOPIFY_APP_HANDLE` if set) to open the app in the admin.
+
 ## What was changed from the template
 
 - `app/lib/deadStock.server.ts` – detection logic (orders + product variants via the GraphQL Admin API)

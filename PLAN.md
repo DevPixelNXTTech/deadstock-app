@@ -178,7 +178,7 @@ Each task: **what to build** → **done when** (acceptance test you can do by ha
 ### Phase 4 – Scheduled scans + weekly digest
 - [x] **P4.1 Scheduler** – daily scan per installed shop (node-cron in the app process, or OS cron calling a protected internal route). Uses offline sessions.
 - [x] **P4.2 Save `ScanRun`** + trend chart on the home page (dead count and value over time).
-- [ ] **P4.3 Weekly email digest** – new dead items, value tied up, cash recovered. SMTP or a transactional email service.
+- [x] **P4.3 Weekly email digest** – new dead items, value tied up, cash recovered. SMTP or a transactional email service.
 - [ ] **P4.4 Optional auto-rules** (paid plans) – "discount X% after Y days dead", still respecting cost floor, recorded as `source = RULE`.
 
 ### Phase 5 – Smarter detection (the differentiator)
@@ -295,10 +295,17 @@ Each task: **what to build** → **done when** (acceptance test you can do by ha
 | 2026-12-15 | Two charts (count, value) instead of one with two y-axes; days without a scan are left as gaps, never filled in | Dual axes mislead; inventing points would show data we don't have |
 | 2026-12-15 | Hand-written SVG chart, no chart library; keyboard and screen-reader support (slider role, arrow keys) plus a "Show as table" view | Small bundle, Polaris look, accessible |
 | 2026-12-15 | Values a route component needs (e.g. `TREND_DAYS`) live in shared files, never in `*.server.ts` | Importing a value from a `.server` module breaks the client bundle and the page stops hydrating |
+| 2026-12-15 | Digest sent over SMTP with nodemailer (`SMTP_URL`, `EMAIL_FROM`); provider still open | Every transactional provider offers SMTP, so switching provider is a config change, not code |
+| 2026-12-15 | Digest is sent by the daily scan when a week has passed since the last one (12 h slack), not by a separate weekly cron | One cron line; a missed day sends a day later instead of skipping a week |
+| 2026-12-15 | Each `ScanRun` stores the dead variant IDs (numeric, JSON); "new" = dead now but not in the scan before the last digest | Only way to tell new dead stock from old; numeric IDs keep 5,000 variants at ~70 KB |
+| 2026-12-15 | Recipient = Settings "Send to", else the store owner's email (`shop.email`); address never written to logs | Works without setup; keeps personal data out of logs |
+| 2026-12-15 | `lastDigestSentAt` is set only after a successful send; send errors don't fail the scan | A failed send is retried the next day; the trend still gets its point |
+| 2026-12-15 | Dev without `SMTP_URL` saves emails to `.emails/` (git-ignored); production without it is an error | Test emails without sending real mail, never a silent "sent" in production |
+| 2026-12-15 | App name comes from `APP_NAME` in `app/lib/brand.ts` | Name not final (CLAUDE.md) |
 
 ## 8. Open questions
 
 - Final app name (Idlo? Stalo? Clearo?) and domain — dev app currently "clearance - local"
-- Email provider for the digest
+- Email provider for the digest *(P4.3: any SMTP provider works; pick one before deploy and set up SPF/DKIM for the sending domain)*
 - Should auto-rules be Starter or Growth only?
 - Do we support stores with multiple currencies / markets in v1? *(P1.6: percentage price lists work; fixed market prices are skipped. Applying to fixed prices too would need `write_markets` / price list updates.)*

@@ -32,3 +32,6 @@ pnpm-lock.yaml
 
 # Local Claude Code settings
 .claude/settings.local.json
+
+# Dev email outbox (P4.3: digests are saved here when SMTP_URL is not set)
+/.emails/

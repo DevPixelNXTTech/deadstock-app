@@ -23,7 +23,8 @@ export interface CashRecovered {
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
-async function totals(shop: string, since?: Date): Promise<SalesTotals> {
+/** Clearance sales since `since` (all time if omitted). */
+export async function getSalesTotals(shop: string, since?: Date): Promise<SalesTotals> {
 	const where = { shop, ...(since ? { orderedAt: { gte: since } } : {}) };
 	const [sum, orders] = await Promise.all([
 		prisma.clearanceSale.aggregate({ where, _sum: { units: true, revenue: true } }),
@@ -39,8 +40,8 @@ async function totals(shop: string, since?: Date): Promise<SalesTotals> {
 
 export async function getCashRecovered(shop: string, now = new Date()): Promise<CashRecovered> {
 	const [allTime, last30Days, onClearance] = await Promise.all([
-		totals(shop),
-		totals(shop, new Date(now.getTime() - 30 * DAY_MS)),
+		getSalesTotals(shop),
+		getSalesTotals(shop, new Date(now.getTime() - 30 * DAY_MS)),
 		prisma.clearanceItem.count({ where: { shop, status: "ACTIVE" } }),
 	]);
 	return { allTime, last30Days, onClearance };

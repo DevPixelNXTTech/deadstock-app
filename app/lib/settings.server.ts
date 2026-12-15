@@ -18,6 +18,7 @@ export const DEFAULT_SETTINGS: Omit<ShopSettings, "shop" | "updatedAt"> = {
 	digestEnabled: true,
 	onboardingDone: false,
 	onboardingCompletedAt: null,
+	lastDigestSentAt: null,
 };
 
 export async function getShopSettings(shop: string): Promise<Omit<ShopSettings, "updatedAt">> {

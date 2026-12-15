@@ -7,12 +7,16 @@
  *
  * Shops are scanned one at a time to stay well inside Shopify's rate limits;
  * one shop failing (uninstalled, token revoked, API error) doesn't stop the rest.
- * Each successful scan is saved as a ScanRun (P4.2) for the home page trend.
+ * Each successful scan is saved as a ScanRun (P4.2) for the home page trend,
+ * then the weekly digest is sent if it is due (P4.3). A digest problem is
+ * logged but doesn't mark the scan as failed.
  */
 import prisma from "../db.server";
 import { unauthenticated } from "../shopify.server";
 import { findDeadStock, type AdminGraphql } from "../lib/deadStock.server";
 import { getSettingsValues } from "../lib/settings.server";
+import { numericId, sendWeeklyDigestIfDue, type DigestOutcome } from "../lib/digest.server";
+import type { SendEmail } from "../lib/email.server";
 
 export interface ShopScanResult {
 	shop: string;
@@ -25,6 +29,7 @@ export interface ShopScanResult {
 	ordersScanned?: number;
 	variantsChecked?: number;
 	truncated?: boolean;
+	digest?: DigestOutcome;
 	ms: number;
 }
 
@@ -55,7 +60,11 @@ export type AdminForShop = (shop: string) => Promise<AdminGraphql>;
 
 const offlineAdmin: AdminForShop = async (shop) => (await unauthenticated.admin(shop)).admin.graphql;
 
-export async function scanShop(shop: string, adminFor: AdminForShop = offlineAdmin): Promise<ShopScanResult> {
+export async function scanShop(
+	shop: string,
+	adminFor: AdminForShop = offlineAdmin,
+	send?: SendEmail,
+): Promise<ShopScanResult> {
 	const started = Date.now();
 	try {
 		const graphql = await adminFor(shop);
@@ -64,7 +73,7 @@ export async function scanShop(shop: string, adminFor: AdminForShop = offlineAdm
 			tags: settings.excludedTags,
 			collectionIds: settings.excludedCollections,
 		});
-		await prisma.scanRun.create({
+		const scanRun = await prisma.scanRun.create({
 			data: {
 				shop,
 				windowDays: report.windowDays,
@@ -74,8 +83,10 @@ export async function scanShop(shop: string, adminFor: AdminForShop = offlineAdm
 				ordersScanned: report.ordersScanned,
 				variantsChecked: report.variantsInStock,
 				truncated: report.truncated,
+				deadVariantIds: report.deadVariants.map((v) => numericId(v.variantId)),
 			},
 		});
+		const digest = await sendWeeklyDigestIfDue({ shop, graphql, report, scanRunId: scanRun.id, send });
 		return {
 			shop,
 			ok: true,
@@ -86,6 +97,7 @@ export async function scanShop(shop: string, adminFor: AdminForShop = offlineAdm
 			ordersScanned: report.ordersScanned,
 			variantsChecked: report.variantsInStock,
 			truncated: report.truncated,
+			digest,
 			ms: Date.now() - started,
 		};
 	} catch (error) {
@@ -107,7 +119,7 @@ export const isDailyScanRunning = () => running !== null;
  * Scan every shop once. A second call while a run is in progress gets the
  * same run instead of starting another.
  */
-export function runDailyScan(adminFor: AdminForShop = offlineAdmin): Promise<DailyScanResult> {
+export function runDailyScan(adminFor: AdminForShop = offlineAdmin, send?: SendEmail): Promise<DailyScanResult> {
 	if (running) return running;
 	running = (async () => {
 		const startedAt = new Date().toISOString();
@@ -115,7 +127,7 @@ export function runDailyScan(adminFor: AdminForShop = offlineAdmin): Promise<Dai
 		console.log(`[daily-scan] started: ${shops.length} shop(s)`);
 		const results: ShopScanResult[] = [];
 		for (const shop of shops) {
-			const r = await scanShop(shop, adminFor);
+			const r = await scanShop(shop, adminFor, send);
 			results.push(r);
 			console.log(
 				r.ok
@@ -123,6 +135,7 @@ export function runDailyScan(adminFor: AdminForShop = offlineAdmin): Promise<Dai
 							` (${r.windowDays}d, ${r.variantsChecked} variants, ${r.ordersScanned} orders${r.truncated ? ", truncated" : ""}) in ${r.ms}ms`
 					: `[daily-scan] ${shop}: FAILED ${r.error}`,
 			);
+			if (r.digest) console.log(`[daily-scan] ${shop}: digest ${describeDigest(r.digest)}`);
 		}
 		const finishedAt = new Date().toISOString();
 		console.log(`[daily-scan] finished: ${results.filter((r) => r.ok).length}/${results.length} ok`);
@@ -131,4 +144,11 @@ export function runDailyScan(adminFor: AdminForShop = offlineAdmin): Promise<Dai
 		running = null;
 	});
 	return running;
+}
+
+/** Log text for a digest outcome. The recipient address is left out of the logs. */
+function describeDigest(d: DigestOutcome) {
+	if (d.status === "sent") return d.savedTo ? `saved to ${d.savedTo} (no SMTP_URL)` : "sent";
+	if (d.status === "skipped") return `skipped (${d.reason})`;
+	return `FAILED ${d.error}`;
 }

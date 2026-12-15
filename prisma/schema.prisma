@@ -88,10 +88,12 @@ model ShopSettings {
   onboardingDone        Boolean   @default(false)
   /// When the merchant ticked "I approve" in onboarding (P3.4); proof of consent.
   onboardingCompletedAt DateTime?
+  /// Last weekly digest sent (P4.3); the next one is due a week later.
+  lastDigestSentAt      DateTime?
   updatedAt             DateTime  @updatedAt
 }
 
-/// One sale of a cleared item: one row per order Ã— clearance item (P2.3).
+/// One sale of a cleared item: one row per order × clearance item (P2.3).
 /// Gives "cash recovered" by date; the unique key stops a replayed webhook
 /// from counting the same order twice.
 model ClearanceSale {
@@ -121,6 +123,8 @@ model ScanRun {
   ordersScanned   Int
   variantsChecked Int
   truncated       Boolean
+  /// Numeric variant IDs that were dead in this scan (P4.3: "new dead items" in the digest).
+  deadVariantIds  Json?
   createdAt       DateTime @default(now())
 
   @@index([shop, createdAt])
