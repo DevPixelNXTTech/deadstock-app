@@ -187,8 +187,7 @@ Each task: **what to build** → **done when** (acceptance test you can do by ha
   *Code done (2026-12-15); goes live once Shopify approves `read_all_orders`: request it in the Partner Dashboard, then add it to `scopes` in `shopify.app.toml`. Tick after testing with the scope.*
 - [x] **P5.3 "Why flagged" reason** on every row.
 - [x] **P5.4 False-flag tracking** – merchant can mark "not dead"; track the rate as our quality metric.
-- [ ] **P5.5 Multi-location visibility** – where flagged stock sits: per-location totals, a location filter, and the per-location split on every row.
-  *Code done and checked against the dev store's 3 locations (2026-12-15); browser check pending (Cloudflare quick tunnels were down). Tick after seeing the page.*
+- [x] **P5.5 Multi-location visibility** – where flagged stock sits: per-location totals, a location filter, and the per-location split on every row.
 
 ### Phase 6 – Billing & plans
 - [ ] **P6.1** Plans via Shopify Billing API (`billing.require` / `billing.request`):
@@ -336,6 +335,7 @@ Each task: **what to build** → **done when** (acceptance test you can do by ha
 | 2026-12-15 | Stock per location is read in a second pass, only for listed variants and only when the shop has 2+ locations (`locationsCount`); dead stock page only, not the daily job | Adding levels to the main variants query would break the 1,000-point limit; `nodes(ids:)` costs ~1 point per variant (measured) |
 | 2026-12-15 | Up to 20 locations per variant; more → "totals may be low" note | Covers almost every SMB; the note keeps it honest |
 | 2026-12-15 | Picking a location filters the list and shows units/value there; clearance still changes the one Shopify price, and the page says so | Shopify prices are per variant, not per location |
+| 2026-12-15 | UI testing without a tunnel: `npm run dev -- --config localhost --use-localhost` with a git-ignored `shopify.app.localhost.toml` (no webhook/event subscriptions) | Cloudflare quick tunnels can be down for hours; Shopify rejects localhost webhook URIs. Webhooks don't fire in this mode; plain `npm run dev` restores them |
 
 ## 8. Open questions
 
