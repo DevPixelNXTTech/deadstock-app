@@ -16,8 +16,18 @@ import {
   type SettingsErrors,
 } from "../lib/settings";
 import {
+  ALLOWED_RULE_DAYS,
+  MAX_RULE_VARIANTS_PER_RUN,
+  needsApproval,
+  validateAutoRule,
+  type AutoRuleErrors,
+  type AutoRuleValues,
+} from "../lib/autoRule";
+import {
   getCollections,
   getSettingsValues,
+  getShopSettings,
+  saveAutoRule,
   saveShopSettings,
   type CollectionRef,
 } from "../lib/settings.server";
@@ -25,27 +35,58 @@ import {
 export const loader = async ({ request }: LoaderFunctionArgs) => {
   const { admin, session } = await authenticate.admin(request);
   const settings = await getSettingsValues(session.shop);
+  const saved = await getShopSettings(session.shop);
   const collections = await getCollections(admin.graphql, settings.excludedCollections);
-  return { settings, collections };
+  const rule = {
+    autoRuleEnabled: saved.autoRuleEnabled,
+    autoRuleDiscountPct: saved.autoRuleDiscountPct,
+    autoRuleDaysDead: saved.autoRuleDaysDead,
+    autoRuleApprovedAt: saved.autoRuleApprovedAt?.toISOString() ?? null,
+  };
+  return { settings, collections, rule };
 };
 
 export const action = async ({ request }: ActionFunctionArgs) => {
   const { session } = await authenticate.admin(request);
-  const result = validateSettings(await request.formData());
-  if (result.errors) return { ok: false as const, errors: result.errors };
+  const form = await request.formData();
+  const saved = await getShopSettings(session.shop);
+  const result = validateSettings(form);
+  // The rule is checked against what is saved: turning it on or changing it needs "I approve".
+  const rule = validateAutoRule(form, saved);
+  if (result.errors || rule.errors) {
+    const errors: FormErrors = { ...(result.errors ?? {}), ...(rule.errors ?? {}) };
+    return { ok: false as const, errors };
+  }
   await saveShopSettings(session.shop, result.values);
+  await saveAutoRule(session.shop, rule.values, rule.approved);
   return { ok: true as const, errors: null, savedAt: Date.now() };
 };
 
+type FormErrors = SettingsErrors & AutoRuleErrors;
+
 const SAVE_BAR_ID = "settings-save-bar";
 
+/** The rule fields as currently typed in the form. */
+function readRule(form: HTMLFormElement | null, fallback: AutoRuleValues): AutoRuleValues {
+  if (!form) return fallback;
+  const data = new FormData(form);
+  return {
+    autoRuleEnabled: data.get("autoRuleEnabled") != null,
+    autoRuleDiscountPct: Number(data.get("autoRuleDiscountPct")),
+    autoRuleDaysDead: Number(data.get("autoRuleDaysDead")),
+  };
+}
+
 export default function Settings() {
-  const { settings, collections: savedCollections } = useLoaderData<typeof loader>();
+  const { settings, collections: savedCollections, rule: savedRule } = useLoaderData<typeof loader>();
   const fetcher = useFetcher<typeof action>();
   const shopify = useAppBridge();
   const formRef = useRef<HTMLFormElement>(null);
   const [collections, setCollections] = useState<CollectionRef[]>(savedCollections);
-  const errors: SettingsErrors = fetcher.data?.errors ?? {};
+  const errors: FormErrors = fetcher.data?.errors ?? {};
+  // Live copy of the rule fields, to show the approval box only when it's needed.
+  const [ruleDraft, setRuleDraft] = useState<AutoRuleValues>(savedRule);
+  const showApprove = needsApproval(ruleDraft, savedRule);
   const saving = fetcher.state !== "idle";
 
   // "Unsaved changes" without syncing state in effects: count edits, remember
@@ -73,7 +114,11 @@ export default function Settings() {
   useEffect(() => {
     const form = formRef.current;
     if (!form) return;
-    const onEdit = () => setEditCount((n) => n + 1);
+    const onEdit = () => {
+      setEditCount((n) => n + 1);
+      // Polaris fields update their form value after firing the event, so read it a tick later.
+      setTimeout(() => setRuleDraft((prev) => readRule(form, prev)), 0);
+    };
     form.addEventListener("input", onEdit, true);
     form.addEventListener("change", onEdit, true);
     return () => {
@@ -86,6 +131,7 @@ export default function Settings() {
   const discard = () => {
     formRef.current?.reset();
     setCollections(savedCollections);
+    setRuleDraft(savedRule);
     setDiscardedAt(editCount);
   };
 
@@ -175,7 +221,7 @@ export default function Settings() {
               max={MAX_DISCOUNT_PCT}
               step={1}
               suffix="%"
-              details="Pre-selected on the Dead stock page. You still confirm every clearance."
+              details="Pre-selected on the Dead stock page. You confirm every manual clearance."
               error={errors.defaultDiscountPct}
             />
             <s-number-field
@@ -202,6 +248,52 @@ export default function Settings() {
               details="When a cleared variant sells this many units, its original price is put back automatically."
               error={errors.restoreAfterSales}
             />
+          </s-stack>
+        </s-section>
+
+        <s-section heading="Automatic clearance">
+          <s-stack direction="block" gap="base">
+            <s-checkbox
+              label="Mark down dead stock automatically"
+              name="autoRuleEnabled"
+              defaultChecked={savedRule.autoRuleEnabled || undefined}
+              checked={savedRule.autoRuleEnabled || undefined}
+              details="Runs with the daily scan. Same safeguards as a manual clearance: never below cost or your minimum margin, variants without a cost are skipped, prices go back when items sell, and every run can be reverted in Clearance history. Variants you reverted or repriced yourself are left alone."
+            />
+            <s-number-field
+              label="Discount"
+              name="autoRuleDiscountPct"
+              defaultValue={String(savedRule.autoRuleDiscountPct)}
+              value={String(savedRule.autoRuleDiscountPct)}
+              min={MIN_DISCOUNT_PCT}
+              max={MAX_DISCOUNT_PCT}
+              step={1}
+              suffix="%"
+              error={errors.autoRuleDiscountPct}
+            />
+            <s-select
+              label="Once a variant has been dead stock for"
+              name="autoRuleDaysDead"
+              value={String(savedRule.autoRuleDaysDead)}
+              details={`Counted from when it first showed up as dead, so it has gone unsold for the detection window plus this.`}
+              error={errors.autoRuleDaysDead}
+            >
+              {ALLOWED_RULE_DAYS.map((d) => (
+                <s-option key={d} value={String(d)} defaultSelected={d === savedRule.autoRuleDaysDead || undefined}>
+                  {`${d} days`}
+                </s-option>
+              ))}
+            </s-select>
+            {showApprove ? (
+              <s-checkbox
+                label="I approve automatic price changes"
+                name="autoRuleApprove"
+                details={`Up to ${MAX_RULE_VARIANTS_PER_RUN} variants a day may get ${ruleDraft.autoRuleDiscountPct || "?"}% off without asking each time.`}
+                error={errors.autoRuleApprove}
+              />
+            ) : savedRule.autoRuleEnabled && savedRule.autoRuleApprovedAt ? (
+              <s-text color="subdued">{`On: ${savedRule.autoRuleDiscountPct}% off after ${savedRule.autoRuleDaysDead} days as dead stock. Approved ${new Date(savedRule.autoRuleApprovedAt).toLocaleDateString(undefined, { dateStyle: "medium" })}.`}</s-text>
+            ) : null}
           </s-stack>
         </s-section>
 

@@ -5,6 +5,7 @@
 import { Prisma, type ShopSettings } from "@prisma/client";
 import prisma from "../db.server";
 import { run, type AdminGraphql } from "./deadStock.server";
+import type { AutoRuleValues } from "./autoRule";
 import type { SettingsValues } from "./settings";
 
 export const DEFAULT_SETTINGS: Omit<ShopSettings, "shop" | "updatedAt"> = {
@@ -19,6 +20,10 @@ export const DEFAULT_SETTINGS: Omit<ShopSettings, "shop" | "updatedAt"> = {
 	onboardingDone: false,
 	onboardingCompletedAt: null,
 	lastDigestSentAt: null,
+	autoRuleEnabled: false,
+	autoRuleDiscountPct: 20,
+	autoRuleDaysDead: 30,
+	autoRuleApprovedAt: null,
 };
 
 export async function getShopSettings(shop: string): Promise<Omit<ShopSettings, "updatedAt">> {
@@ -53,6 +58,15 @@ export async function saveShopSettings(shop: string, values: SettingsValues) {
 		excludedTags: values.excludedTags.length ? values.excludedTags : Prisma.DbNull,
 		excludedCollections: values.excludedCollections.length ? values.excludedCollections : Prisma.DbNull,
 	};
+	await prisma.shopSettings.upsert({ where: { shop }, create: { shop, ...data }, update: data });
+}
+
+/**
+ * Save the automatic clearance rule (P4.4). `approved` = the merchant ticked
+ * "I approve" for exactly these values; the time is kept as proof of consent.
+ */
+export async function saveAutoRule(shop: string, values: AutoRuleValues, approved: boolean) {
+	const data = { ...values, ...(approved ? { autoRuleApprovedAt: new Date() } : {}) };
 	await prisma.shopSettings.upsert({ where: { shop }, create: { shop, ...data }, update: data });
 }
 

@@ -8,8 +8,9 @@
  * Shops are scanned one at a time to stay well inside Shopify's rate limits;
  * one shop failing (uninstalled, token revoked, API error) doesn't stop the rest.
  * Each successful scan is saved as a ScanRun (P4.2) for the home page trend,
- * then the weekly digest is sent if it is due (P4.3). A digest problem is
- * logged but doesn't mark the scan as failed.
+ * then the automatic clearance rule runs if the merchant approved one (P4.4),
+ * then the weekly digest is sent if it is due (P4.3). Rule and digest problems
+ * are logged but don't mark the scan as failed.
  */
 import prisma from "../db.server";
 import { unauthenticated } from "../shopify.server";
@@ -17,6 +18,8 @@ import { findDeadStock, type AdminGraphql } from "../lib/deadStock.server";
 import { getSettingsValues } from "../lib/settings.server";
 import { numericId, sendWeeklyDigestIfDue, type DigestOutcome } from "../lib/digest.server";
 import type { SendEmail } from "../lib/email.server";
+import { runAutoRule, type AutoRuleOutcome } from "../lib/autoRule.server";
+import type { applyClearance } from "../lib/clearance.server";
 
 export interface ShopScanResult {
 	shop: string;
@@ -29,6 +32,7 @@ export interface ShopScanResult {
 	ordersScanned?: number;
 	variantsChecked?: number;
 	truncated?: boolean;
+	autoRule?: AutoRuleOutcome;
 	digest?: DigestOutcome;
 	ms: number;
 }
@@ -64,6 +68,7 @@ export async function scanShop(
 	shop: string,
 	adminFor: AdminForShop = offlineAdmin,
 	send?: SendEmail,
+	apply?: typeof applyClearance,
 ): Promise<ShopScanResult> {
 	const started = Date.now();
 	try {
@@ -86,6 +91,7 @@ export async function scanShop(
 				deadVariantIds: report.deadVariants.map((v) => numericId(v.variantId)),
 			},
 		});
+		const autoRule = await runAutoRule({ shop, graphql, report, apply });
 		const digest = await sendWeeklyDigestIfDue({ shop, graphql, report, scanRunId: scanRun.id, send });
 		return {
 			shop,
@@ -97,6 +103,7 @@ export async function scanShop(
 			ordersScanned: report.ordersScanned,
 			variantsChecked: report.variantsInStock,
 			truncated: report.truncated,
+			autoRule,
 			digest,
 			ms: Date.now() - started,
 		};
@@ -135,6 +142,7 @@ export function runDailyScan(adminFor: AdminForShop = offlineAdmin, send?: SendE
 							` (${r.windowDays}d, ${r.variantsChecked} variants, ${r.ordersScanned} orders${r.truncated ? ", truncated" : ""}) in ${r.ms}ms`
 					: `[daily-scan] ${shop}: FAILED ${r.error}`,
 			);
+			if (r.autoRule && r.autoRule.status !== "off") console.log(`[daily-scan] ${shop}: auto rule ${describeAutoRule(r.autoRule)}`);
 			if (r.digest) console.log(`[daily-scan] ${shop}: digest ${describeDigest(r.digest)}`);
 		}
 		const finishedAt = new Date().toISOString();
@@ -144,6 +152,18 @@ export function runDailyScan(adminFor: AdminForShop = offlineAdmin, send?: SendE
 		running = null;
 	});
 	return running;
+}
+
+/** Log text for an auto-rule outcome. */
+function describeAutoRule(a: AutoRuleOutcome) {
+	if (a.status === "ran") {
+		return a.eligible === 0
+			? "nothing to do"
+			: `${a.applied} applied, ${a.skipped} skipped, ${a.failed} failed (${a.eligible} eligible, action ${a.actionId})`;
+	}
+	if (a.status === "skipped") return `skipped (${a.reason})`;
+	if (a.status === "failed") return `FAILED ${a.error}`;
+	return "off";
 }
 
 /** Log text for a digest outcome. The recipient address is left out of the logs. */

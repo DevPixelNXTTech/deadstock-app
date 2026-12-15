@@ -90,6 +90,12 @@ model ShopSettings {
   onboardingCompletedAt DateTime?
   /// Last weekly digest sent (P4.3); the next one is due a week later.
   lastDigestSentAt      DateTime?
+  /// Automatic clearance rule (P4.4): X% off once a variant has been dead for Y days. Off until the merchant approves.
+  autoRuleEnabled       Boolean   @default(false)
+  autoRuleDiscountPct   Int       @default(20)
+  autoRuleDaysDead      Int       @default(30)
+  /// When the merchant last approved the rule as it is now (turned on or changed).
+  autoRuleApprovedAt    DateTime?
   updatedAt             DateTime  @updatedAt
 }
 

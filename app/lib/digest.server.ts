@@ -12,6 +12,7 @@ import { buildDigest, MAX_ITEMS, type DigestData } from "./digest";
 import { sendEmail as defaultSendEmail, type SendEmail } from "./email.server";
 import { getShopSettings } from "./settings.server";
 import { getSalesTotals } from "./stats.server";
+import { CHANGED_STATUSES } from "./clearance";
 
 const HOUR_MS = 60 * 60 * 1000;
 const WEEK_MS = 7 * 24 * HOUR_MS;
@@ -95,9 +96,14 @@ export async function sendWeeklyDigestIfDue({
 		}
 
 		const periodStart = settings.lastDigestSentAt;
-		const [period, allTime] = await Promise.all([
-			getSalesTotals(shop, periodStart ?? new Date(now.getTime() - WEEK_MS)),
+		const since = periodStart ?? new Date(now.getTime() - WEEK_MS);
+		const [period, allTime, autoCount] = await Promise.all([
+			getSalesTotals(shop, since),
 			getSalesTotals(shop),
+			// Variants the automatic rule actually changed this period (not skipped or failed).
+			prisma.clearanceItem.count({
+				where: { shop, status: { in: CHANGED_STATUSES }, action: { source: "RULE", createdAt: { gte: since } } },
+			}),
 		]);
 
 		const data: DigestData = {
@@ -121,6 +127,15 @@ export async function sendWeeklyDigestIfDue({
 			items: (newDead ?? report.deadVariants).slice(0, MAX_ITEMS),
 			noLongerDead,
 			recovered: { period, allTime },
+			autoCleared:
+				settings.autoRuleEnabled || autoCount > 0
+					? {
+							count: autoCount,
+							discountPct: settings.autoRuleDiscountPct,
+							daysDead: settings.autoRuleDaysDead,
+							enabled: settings.autoRuleEnabled,
+						}
+					: null,
 			truncated: report.truncated,
 			links: {
 				deadStock: appAdminUrl(shop, "/app/dead-stock"),

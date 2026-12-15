@@ -55,7 +55,10 @@ export default function ClearanceHistoryPage() {
                 return (
                   <s-table-row key={a.id}>
                     <s-table-cell>
-                      <s-link href={`/app/clearance/${a.id}`}>{a.createdAt}</s-link>
+                      <s-stack direction="inline" gap="small-200" alignItems="center">
+                        <s-link href={`/app/clearance/${a.id}`}>{a.createdAt}</s-link>
+                        {a.source === "RULE" && <s-badge tone="info">Automatic</s-badge>}
+                      </s-stack>
                     </s-table-cell>
                     <s-table-cell>{`${a.discountPct}%`}</s-table-cell>
                     <s-table-cell>{a.totalItems}</s-table-cell>

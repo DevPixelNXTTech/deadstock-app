@@ -144,6 +144,8 @@ export async function applyClearance(
 	shop: string,
 	variantIds: string[],
 	discountPct: number,
+	/** MANUAL = merchant clicked Apply; RULE = the automatic clearance rule (P4.4). */
+	source: "MANUAL" | "RULE" = "MANUAL",
 ): Promise<ApplyResult> {
 	// 1. Read current prices and costs from Shopify, and the margin floor from
 	//    Settings (never trust the browser for either).
@@ -225,6 +227,7 @@ export async function applyClearance(
 			shop,
 			discountPct,
 			status: "APPLIED",
+			source,
 			items: {
 				create: planned.map((p) => ({
 					shop,

@@ -179,7 +179,7 @@ Each task: **what to build** → **done when** (acceptance test you can do by ha
 - [x] **P4.1 Scheduler** – daily scan per installed shop (node-cron in the app process, or OS cron calling a protected internal route). Uses offline sessions.
 - [x] **P4.2 Save `ScanRun`** + trend chart on the home page (dead count and value over time).
 - [x] **P4.3 Weekly email digest** – new dead items, value tied up, cash recovered. SMTP or a transactional email service.
-- [ ] **P4.4 Optional auto-rules** (paid plans) – "discount X% after Y days dead", still respecting cost floor, recorded as `source = RULE`.
+- [x] **P4.4 Optional auto-rules** (paid plans) – "discount X% after Y days dead", still respecting cost floor, recorded as `source = RULE`.
 
 ### Phase 5 – Smarter detection (the differentiator)
 - [ ] **P5.1 Status levels** – healthy / slow / at risk / dead, based on sell-through and days of stock left, not only "zero sales".
@@ -302,6 +302,14 @@ Each task: **what to build** → **done when** (acceptance test you can do by ha
 | 2026-12-15 | `lastDigestSentAt` is set only after a successful send; send errors don't fail the scan | A failed send is retried the next day; the trend still gets its point |
 | 2026-12-15 | Dev without `SMTP_URL` saves emails to `.emails/` (git-ignored); production without it is an error | Test emails without sending real mail, never a silent "sent" in production |
 | 2026-12-15 | App name comes from `APP_NAME` in `app/lib/brand.ts` | Name not final (CLAUDE.md) |
+| 2026-12-15 | One automatic rule per shop ("X% off once dead for Y days", Y = 7/14/30/60/90), stored on `ShopSettings`, off by default | Covers the plan's rule; tiers/multiple rules can come later if merchants ask |
+| 2026-12-15 | "Dead for Y days" = on the dead list in the scan ~Y days ago and in every full scan since (missed days don't break it, partial scans ignored) | Uses the daily `ScanRun` IDs; works beyond the 60-day order limit |
+| 2026-12-15 | Turning the rule on or changing % / days needs the "I approve automatic price changes" tick; `autoRuleApprovedAt` stores when; turning it off never needs approval | Rule 3: explicit approval for anything that changes prices on its own |
+| 2026-12-15 | The rule goes through `applyClearance(..., "RULE")`: same cost/margin floor, record-first, revert and auto-restore | One code path for every price change |
+| 2026-12-15 | The rule skips: partial scans entirely; variants on clearance; variants whose last clearance the merchant reverted or repriced; variants the rule couldn't change in the last 7 days; variants a dry run knows would be skipped | Never fight the merchant; no daily pile of "skipped" rows |
+| 2026-12-15 | At most 250 variants per shop per day, biggest value first | Caps the damage of a wrong setting; one `nodes` query |
+| 2026-12-15 | Plan gating for the rule (paid plans) is left to P6.2 | Billing doesn't exist yet |
+| 2026-12-15 | Weekly digest reports how many variants the rule marked down | Merchant sees what ran without asking |
 
 ## 8. Open questions
 

@@ -45,6 +45,8 @@ export interface DigestData {
 	/** Variants on last week's list that aren't dead any more; null if unknown. */
 	noLongerDead: number | null;
 	recovered: { period: DigestSales; allTime: DigestSales };
+	/** Automatic clearance rule (P4.4): variants it marked down this period; null when the rule is off and did nothing. */
+	autoCleared?: { count: number; discountPct: number; daysDead: number; enabled: boolean } | null;
 	truncated: boolean;
 	links: { deadStock: string; settings: string };
 }
@@ -107,6 +109,14 @@ export function buildDigest(d: DigestData): DigestEmail {
 	const recoveredDetail = `${plural(d.recovered.period.units, "unit")} in ${plural(d.recovered.period.orders, "order")} · ${money(Number(d.recovered.allTime.revenue))} all time`;
 
 	const notes: string[] = [];
+	if (d.autoCleared) {
+		const a = d.autoCleared;
+		notes.push(
+			a.count > 0
+				? `Automatic clearance marked down ${plural(a.count, "variant")} this week.`
+				: `Automatic clearance (${a.discountPct}% off after ${a.daysDead} days dead) is on; nothing new qualified this week.`,
+		);
+	}
 	if (d.noLongerDead) {
 		notes.push(
 			`${plural(d.noLongerDead, "variant")} from last week ${d.noLongerDead === 1 ? "is" : "are"} no longer dead stock (sold, sold out, or excluded).`,

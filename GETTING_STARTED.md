@@ -46,6 +46,15 @@ On the server (crontab of the app user, server time):
   shown as `Local:` in `npm run dev`).
 - Only call it via `127.0.0.1`; also block `/internal/` in Nginx so it isn't reachable from outside.
 
+## Automatic clearance rule
+
+Settings → **Automatic clearance**: "X% off once a variant has been dead stock for Y days". Off by
+default; turning it on or changing it requires ticking **I approve automatic price changes**.
+It runs inside the daily scan (`app/lib/autoRule.server.ts`), at most 250 variants per day, with the same
+cost/margin floor and revert as a manual clearance. Runs show up in Clearance history with an
+**Automatic** badge, and the log has `[daily-scan] <shop>: auto rule ...` lines.
+It needs daily scans with variant IDs (from P4.3 on), so it can only act once the scans go back Y days.
+
 ## Weekly email digest
 
 After a shop's daily scan, a summary email is sent if the merchant left **Send a weekly summary**
