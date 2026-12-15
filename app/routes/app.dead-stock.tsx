@@ -91,6 +91,10 @@ export const action = async ({ request }: ActionFunctionArgs) => {
   }
 };
 
+/** "Dec 15, 2025"; fixed locale and UTC so server and browser render the same text. */
+const shortDate = (iso: string) =>
+  new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" }).format(new Date(iso));
+
 function money(value: number, currency: string) {
   return new Intl.NumberFormat("en", { style: "currency", currency }).format(value);
 }
@@ -243,6 +247,16 @@ export default function DeadStockPage() {
               </s-box>
             ))}
           </div>
+          {report.seasonality.status === "ON" ? (
+            <s-text color="subdued">
+              {`Seasonality check is on: items with no sales now that sold between ${shortDate(report.seasonality.from)} and ${shortDate(report.seasonality.to)} are listed as Seasonal and never cleared automatically.`}
+            </s-text>
+          ) : (
+            <s-text color="subdued">
+              Seasonality check is off: the app needs access to orders older than 60 days to see last year&apos;s
+              sales, so seasonal items may show up as dead.
+            </s-text>
+          )}
           <s-stack direction="inline" gap="large">
             <s-text color="subdued">Variants in stock checked: {report.variantsInStock}</s-text>
             <s-text color="subdued">Orders scanned: {report.ordersScanned}</s-text>
@@ -388,6 +402,7 @@ export default function DeadStockPage() {
                 <s-table-header format="numeric">{`Sold (${report.windowDays}d)`}</s-table-header>
                 <s-table-header format="numeric">Stock lasts</s-table-header>
                 <s-table-header format="numeric">Sell-through</s-table-header>
+                {level === "SEASONAL" && <s-table-header format="numeric">Sold last season</s-table-header>}
                 <s-table-header format="currency">Value tied up</s-table-header>
               </s-table-header-row>
               <s-table-body>
@@ -411,6 +426,7 @@ export default function DeadStockPage() {
                     <s-table-cell>{v.unitsSold}</s-table-cell>
                     <s-table-cell>{v.daysOfStockLeft == null ? "No sales" : `${v.daysOfStockLeft} days`}</s-table-cell>
                     <s-table-cell>{`${v.sellThroughPct}%`}</s-table-cell>
+                    {level === "SEASONAL" && <s-table-cell>{v.lastSeasonUnits}</s-table-cell>}
                     <s-table-cell>
                       <s-badge tone={LEVEL_INFO[v.level].tone}>{money(v.tiedUpValue, report.currencyCode)}</s-badge>
                     </s-table-cell>

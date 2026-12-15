@@ -15,12 +15,15 @@
  * being dropped; `deadVariants` still holds only the dead ones, so the daily
  * job, auto rule and digest keep working on dead stock.
  *
+ * Seasonality guard (P5.2): when the app has `read_all_orders`, dead variants
+ * that sold in the same season last year become SEASONAL instead of DEAD.
+ *
  * Note: with the `read_orders` scope Shopify only returns the last 60 days
  * of orders. Longer windows (90/120 days) need the `read_all_orders`
  * scope, which Shopify must approve for your app.
  */
 
-import { classify, FLAGGED_LEVELS, STOCK_LEVELS, type StockLevel } from "./stockLevels";
+import { classify, FLAGGED_LEVELS, lastYearSeason, STOCK_LEVELS, type StockLevel } from "./stockLevels";
 
 export type AdminGraphql = (
 	query: string,
@@ -46,6 +49,8 @@ export interface DeadVariant {
 	/** At the current sales rate; null when nothing sold. */
 	daysOfStockLeft: number | null;
 	sellThroughPct: number;
+	/** Units sold in last year's season (P5.2); 0 when not checked. */
+	lastSeasonUnits: number;
 }
 
 /** Same shape for every level; `DeadVariant` is kept as the name used by the dead-stock code. */
@@ -75,6 +80,11 @@ export interface DeadStockReport {
 	truncated: boolean;
 	/** Dead variants left out because of the merchant's exclusions. */
 	excluded: { byTag: number; byCollection: number };
+	/**
+	 * Seasonality guard (P5.2). NO_ACCESS = the app hasn't been granted
+	 * read_all_orders, so orders from last year can't be read.
+	 */
+	seasonality: { status: "ON" | "NO_ACCESS"; from: string; to: string; ordersScanned: number };
 }
 
 // Keep each request well under Shopify's 1,000-point query cost limit.
@@ -117,6 +127,9 @@ const VARIANTS_QUERY = `#graphql
     }
   }`;
 
+const ACCESS_SCOPES_QUERY = `#graphql
+  query AppAccessScopes { currentAppInstallation { accessScopes { handle } } }`;
+
 const COLLECTION_PRODUCTS_QUERY = `#graphql
   query ExcludedCollectionProducts($id: ID!, $first: Int!, $after: String) {
     collection(id: $id) {
@@ -158,8 +171,15 @@ export async function run<T>(graphql: AdminGraphql, query: string, variables: Re
 	}
 }
 
-/** Units sold per variant since `sinceIso`. */
-async function getUnitsSold(graphql: AdminGraphql, sinceIso: string) {
+/** True when the app may read orders older than 60 days. */
+async function hasAllOrdersAccess(graphql: AdminGraphql) {
+	type Data = { currentAppInstallation?: { accessScopes?: { handle: string }[] } | null };
+	const data = await run<Data>(graphql, ACCESS_SCOPES_QUERY, {});
+	return (data.currentAppInstallation?.accessScopes ?? []).some((s) => s.handle === "read_all_orders");
+}
+
+/** Units sold per variant in the orders matching `search` (Shopify order search syntax). */
+async function getUnitsSold(graphql: AdminGraphql, search: string) {
 	const sold = new Map<string, number>();
 	let after: string | null = null;
 	let ordersScanned = 0;
@@ -175,7 +195,7 @@ async function getUnitsSold(graphql: AdminGraphql, sinceIso: string) {
 		const data: Data = await run<Data>(graphql, ORDERS_QUERY, {
 			first: ORDERS_PAGE_SIZE,
 			after,
-			query: `created_at:>='${sinceIso}' AND -status:cancelled`,
+			query: search,
 			lineItems: LINE_ITEMS_PER_ORDER,
 		});
 
@@ -233,7 +253,10 @@ export async function findDeadStock(
 	const sinceIso = since.toISOString();
 
 	const now = Date.now();
-	const { sold, ordersScanned, truncated: ordersTruncated } = await getUnitsSold(graphql, sinceIso);
+	const { sold, ordersScanned, truncated: ordersTruncated } = await getUnitsSold(
+		graphql,
+		`created_at:>='${sinceIso}' AND -status:cancelled`,
+	);
 	const { productIds: excludedProducts, truncated: collectionsTruncated } = await getProductIdsInCollections(
 		graphql,
 		exclusions.collectionIds,
@@ -315,12 +338,45 @@ export async function findDeadStock(
 				productCreatedAt: v.product.createdAt,
 				unitsSold,
 				...health,
+				lastSeasonUnits: 0,
 			});
 		}
 
 		if (!data.productVariants.pageInfo.hasNextPage) break;
 		after = data.productVariants.pageInfo.endCursor;
 		if (page === MAX_VARIANT_PAGES - 1) variantsTruncated = true;
+	}
+
+	// Seasonality guard: dead now, but sold in last year's season → SEASONAL.
+	const season = lastYearSeason(new Date(now));
+	const seasonality: DeadStockReport["seasonality"] = {
+		status: "NO_ACCESS",
+		from: season.from.toISOString(),
+		to: season.to.toISOString(),
+		ordersScanned: 0,
+	};
+	let seasonTruncated = false;
+	if (await hasAllOrdersAccess(graphql)) {
+		seasonality.status = "ON";
+		const dead = flaggedVariants.filter((v) => v.level === "DEAD");
+		if (dead.length > 0) {
+			const lastSeason = await getUnitsSold(
+				graphql,
+				`created_at:>='${seasonality.from}' AND created_at:<='${seasonality.to}' AND -status:cancelled`,
+			);
+			seasonality.ordersScanned = lastSeason.ordersScanned;
+			seasonTruncated = lastSeason.truncated;
+			for (const v of dead) {
+				const units = lastSeason.sold.get(v.variantId) ?? 0;
+				if (units === 0) continue;
+				v.level = "SEASONAL";
+				v.lastSeasonUnits = units;
+				levels.DEAD.count--;
+				levels.DEAD.value -= v.tiedUpValue;
+				levels.SEASONAL.count++;
+				levels.SEASONAL.value += v.tiedUpValue;
+			}
+		}
 	}
 
 	const levelOrder = (l: StockLevel) => STOCK_LEVELS.indexOf(l);
@@ -339,7 +395,8 @@ export async function findDeadStock(
 		levels,
 		totalTiedUpValue,
 		currencyCode,
-		truncated: ordersTruncated || variantsTruncated || collectionsTruncated,
+		truncated: ordersTruncated || variantsTruncated || collectionsTruncated || seasonTruncated,
 		excluded,
+		seasonality,
 	};
 }

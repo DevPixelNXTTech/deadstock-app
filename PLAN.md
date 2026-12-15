@@ -184,6 +184,7 @@ Each task: **what to build** → **done when** (acceptance test you can do by ha
 ### Phase 5 – Smarter detection (the differentiator)
 - [x] **P5.1 Status levels** – healthy / slow / at risk / dead, based on sell-through and days of stock left, not only "zero sales".
 - [ ] **P5.2 Seasonality guard** – don't flag items that sold in the same season last year (needs `read_all_orders`; request it).
+  *Code done (2026-12-15); goes live once Shopify approves `read_all_orders`: request it in the Partner Dashboard, then add it to `scopes` in `shopify.app.toml`. Tick after testing with the scope.*
 - [ ] **P5.3 "Why flagged" reason** on every row.
 - [ ] **P5.4 False-flag tracking** – merchant can mark "not dead"; track the rate as our quality metric.
 
@@ -315,6 +316,11 @@ Each task: **what to build** → **done when** (acceptance test you can do by ha
 | 2026-12-15 | Products younger than the window are judged on their age (with "Include new products") | A 10-day-old product isn't slow just because it had 10 days to sell |
 | 2026-12-15 | `deadVariants` still means level DEAD; the daily job, auto rule, digest and trend stay on dead stock only | Auto price changes only for the strongest signal |
 | 2026-12-15 | Dead stock page: per-level totals, Dead / At risk / Slow tabs switched in the browser (no rescan); a selection can span levels, so at-risk stock can be cleared manually | Merchants can act early on slow movers without the app doing it for them |
+| 2026-12-15 | Seasonality guard: "same season last year" = 30 days before to 60 days after today's date one year ago; a dead variant with any sale in that range becomes SEASONAL | Catches items whose season is about to start, not only ones that sold on this exact date |
+| 2026-12-15 | Guard applies to dead stock only; SEASONAL is listed (own tab) but excluded from `deadVariants`, so the auto rule, digest and trend skip it | Dead is the level that triggers automatic markdowns; merchants still see what was held back |
+| 2026-12-15 | The app checks `currentAppInstallation.accessScopes` on every scan; without `read_all_orders` the guard is off and the page says so | Works before and after Shopify's approval without a code change |
+| 2026-12-15 | `read_all_orders` is NOT in `shopify.app.toml` until Shopify approves it | Tried it: `shopify app dev` refuses to start ("Failed to start dev preview") with an unapproved scope |
+| 2026-12-15 | Last year's season scan only runs when there is dead stock; it counts towards "partial scan" (auto rule skips that day) | No extra cost for healthy stores; never auto-discount on incomplete data |
 
 ## 8. Open questions
 
