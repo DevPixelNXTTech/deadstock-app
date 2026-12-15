@@ -21,6 +21,9 @@ import {
   skipReasonFor,
   toCents,
 } from "../lib/clearance";
+import { AT_RISK_AFTER_DAYS, FLAGGED_LEVELS, LEVEL_INFO, SLOW_AFTER_DAYS, STOCK_LEVELS } from "../lib/stockLevels";
+
+type FlaggedLevel = (typeof FLAGGED_LEVELS)[number];
 
 const MODAL_ID = "apply-clearance-modal";
 
@@ -105,6 +108,9 @@ export default function DeadStockPage() {
 
   const onClearance = useMemo(() => new Set(onClearanceIds), [onClearanceIds]);
   const excludedTotal = report.excluded.byTag + report.excluded.byCollection;
+  // Which level's table is shown (switching doesn't rescan the store).
+  const [level, setLevel] = useState<FlaggedLevel>("DEAD");
+  const rows = report.flaggedVariants.filter((v) => v.level === level);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   // Start from the discount in Settings; a non-preset value shows in the custom field.
   const [discountPct, setDiscountPct] = useState(defaultDiscountPct);
@@ -143,7 +149,7 @@ export default function DeadStockPage() {
     tableRef.current?.querySelectorAll<CheckboxLike>("s-checkbox").forEach((box) => {
       box.checked = selected.has(box.value);
     });
-  }, [selected, report]);
+  }, [selected, report, level]);
 
   // Custom discount field.
   useEffect(() => {
@@ -171,8 +177,9 @@ export default function DeadStockPage() {
     }
   }, [result, shopify]);
 
-  const selectable = report.deadVariants.filter((v) => !onClearance.has(v.variantId));
-  const selectedRows = report.deadVariants.filter((v) => selected.has(v.variantId));
+  const selectable = rows.filter((v) => !onClearance.has(v.variantId));
+  // The selection can span levels (e.g. dead and at-risk variants together).
+  const selectedRows = report.flaggedVariants.filter((v) => selected.has(v.variantId));
   const preview = selectedRows.map((v) => {
     const priceCents = toCents(v.price);
     const reason = skipReasonFor({
@@ -204,8 +211,10 @@ export default function DeadStockPage() {
       <s-section heading="Summary">
         <s-stack direction="block" gap="base">
           <s-paragraph>
-            Products in stock with <s-text type="strong">no sales in the last {report.windowDays} days</s-text>.
-            {includeNew ? " Including products created within that window." : " Products created within that window are skipped."}
+            Products in stock, grouped by their sales in the <s-text type="strong">last {report.windowDays} days</s-text>:
+            dead = no sales; at risk and slow = selling, but the stock on hand lasts more than{" "}
+            {AT_RISK_AFTER_DAYS} or {SLOW_AFTER_DAYS} days at that rate.
+            {includeNew ? " Including products created within that window (judged on their age)." : " Products created within that window are skipped."}
           </s-paragraph>
           <s-stack direction="inline" gap="base">
             {ALLOWED_WINDOWS.map((d) => (
@@ -220,11 +229,23 @@ export default function DeadStockPage() {
               {includeNew ? "Skip new products" : "Include new products (for testing)"}
             </s-button>
           </s-stack>
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))", gap: 12 }}>
+            {STOCK_LEVELS.map((l) => (
+              <s-box key={l} padding="base" border="base" borderRadius="base">
+                <s-stack direction="block" gap="small-200">
+                  <s-stack direction="inline">
+                    <s-badge tone={LEVEL_INFO[l].tone}>{LEVEL_INFO[l].label}</s-badge>
+                  </s-stack>
+                  <s-text type="strong">{`${report.levels[l].count} variant${report.levels[l].count === 1 ? "" : "s"}`}</s-text>
+                  <s-text color="subdued">{`${money(report.levels[l].value, report.currencyCode)} at retail`}</s-text>
+                  <s-text color="subdued">{LEVEL_INFO[l].description}</s-text>
+                </s-stack>
+              </s-box>
+            ))}
+          </div>
           <s-stack direction="inline" gap="large">
-            <s-text>Dead variants: <s-text type="strong">{report.deadVariants.length}</s-text></s-text>
-            <s-text>Value tied up (at retail): <s-text type="strong">{money(report.totalTiedUpValue, report.currencyCode)}</s-text></s-text>
-            <s-text>Variants in stock checked: {report.variantsInStock}</s-text>
-            <s-text>Orders scanned: {report.ordersScanned}</s-text>
+            <s-text color="subdued">Variants in stock checked: {report.variantsInStock}</s-text>
+            <s-text color="subdued">Orders scanned: {report.ordersScanned}</s-text>
           </s-stack>
           {excludedTotal > 0 && (
             <s-text color="subdued">
@@ -334,10 +355,24 @@ export default function DeadStockPage() {
         </s-stack>
       </s-section>
 
-      <s-section heading="Dead stock, highest value first" padding="none">
-        {report.deadVariants.length === 0 ? (
+      <s-section heading={`${LEVEL_INFO[level].label} stock, highest value first`} padding="none">
+        <s-box padding="base">
+          <s-stack direction="inline" gap="small-200">
+            {FLAGGED_LEVELS.map((l) => (
+              <s-button
+                key={l}
+                variant={l === level ? "primary" : "secondary"}
+                onClick={() => setLevel(l)}
+                accessibilityLabel={`Show ${LEVEL_INFO[l].label.toLowerCase()} stock`}
+              >
+                {`${LEVEL_INFO[l].label} (${report.levels[l].count})`}
+              </s-button>
+            ))}
+          </s-stack>
+        </s-box>
+        {rows.length === 0 ? (
           <s-box padding="base">
-            <s-paragraph>No dead stock found for this window.</s-paragraph>
+            <s-paragraph>{`No ${LEVEL_INFO[level].label.toLowerCase()} stock found for this window.`}</s-paragraph>
           </s-box>
         ) : (
           <div ref={tableRef}>
@@ -350,10 +385,13 @@ export default function DeadStockPage() {
                 <s-table-header format="numeric">In stock</s-table-header>
                 <s-table-header format="currency">Price</s-table-header>
                 <s-table-header format="currency">Cost</s-table-header>
+                <s-table-header format="numeric">{`Sold (${report.windowDays}d)`}</s-table-header>
+                <s-table-header format="numeric">Stock lasts</s-table-header>
+                <s-table-header format="numeric">Sell-through</s-table-header>
                 <s-table-header format="currency">Value tied up</s-table-header>
               </s-table-header-row>
               <s-table-body>
-                {report.deadVariants.map((v) => (
+                {rows.map((v) => (
                   <s-table-row key={v.variantId}>
                     <s-table-cell>
                       {onClearance.has(v.variantId) ? (
@@ -370,8 +408,11 @@ export default function DeadStockPage() {
                     <s-table-cell>{v.quantity}</s-table-cell>
                     <s-table-cell>{money(v.price, report.currencyCode)}</s-table-cell>
                     <s-table-cell>{v.unitCost == null ? "—" : money(v.unitCost, report.currencyCode)}</s-table-cell>
+                    <s-table-cell>{v.unitsSold}</s-table-cell>
+                    <s-table-cell>{v.daysOfStockLeft == null ? "No sales" : `${v.daysOfStockLeft} days`}</s-table-cell>
+                    <s-table-cell>{`${v.sellThroughPct}%`}</s-table-cell>
                     <s-table-cell>
-                      <s-badge tone="critical">{money(v.tiedUpValue, report.currencyCode)}</s-badge>
+                      <s-badge tone={LEVEL_INFO[v.level].tone}>{money(v.tiedUpValue, report.currencyCode)}</s-badge>
                     </s-table-cell>
                   </s-table-row>
                 ))}

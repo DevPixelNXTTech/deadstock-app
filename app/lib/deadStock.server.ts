@@ -1,5 +1,6 @@
 /**
- * Dead-stock detection (MVP).
+ * Dead-stock detection, with status levels (P5.1: dead / at risk / slow /
+ * healthy, see stockLevels.ts).
  *
  * A variant counts as "dead" when ALL of these are true:
  *  - its product is ACTIVE
@@ -10,10 +11,16 @@
  *  - its product has none of the shop's excluded tags and is in none of the
  *    excluded collections (Settings, P3.2)
  *
+ * Variants that did sell are classified by days of stock left instead of
+ * being dropped; `deadVariants` still holds only the dead ones, so the daily
+ * job, auto rule and digest keep working on dead stock.
+ *
  * Note: with the `read_orders` scope Shopify only returns the last 60 days
  * of orders. Longer windows (90/120 days) need the `read_all_orders`
  * scope, which Shopify must approve for your app.
  */
+
+import { classify, FLAGGED_LEVELS, STOCK_LEVELS, type StockLevel } from "./stockLevels";
 
 export type AdminGraphql = (
 	query: string,
@@ -33,7 +40,16 @@ export interface DeadVariant {
 	/** price x quantity, i.e. value at retail price */
 	tiedUpValue: number;
 	productCreatedAt: string;
+	/** Units sold in the window (P5.1). */
+	unitsSold: number;
+	level: StockLevel;
+	/** At the current sales rate; null when nothing sold. */
+	daysOfStockLeft: number | null;
+	sellThroughPct: number;
 }
+
+/** Same shape for every level; `DeadVariant` is kept as the name used by the dead-stock code. */
+export type StockVariant = DeadVariant;
 
 /** Products the merchant never wants flagged (from Settings). */
 export interface Exclusions {
@@ -46,7 +62,13 @@ export interface DeadStockReport {
 	since: string;
 	ordersScanned: number;
 	variantsInStock: number;
+	/** Level DEAD only (used by the daily job, auto rule, digest). */
 	deadVariants: DeadVariant[];
+	/** Dead, at-risk and slow variants: by level, then highest value first. */
+	flaggedVariants: StockVariant[];
+	/** Count and value at retail for every level, healthy included. */
+	levels: Record<StockLevel, { count: number; value: number }>;
+	/** Value tied up in dead stock. */
 	totalTiedUpValue: number;
 	currencyCode: string;
 	/** true if we stopped early because of the page cap */
@@ -72,7 +94,7 @@ const ORDERS_QUERY = `#graphql
       pageInfo { hasNextPage endCursor }
       nodes {
         lineItems(first: $lineItems) {
-          nodes { variant { id } }
+          nodes { quantity variant { id } }
         }
       }
     }
@@ -106,6 +128,7 @@ const COLLECTION_PRODUCTS_QUERY = `#graphql
   }`;
 
 const MAX_THROTTLE_RETRIES = 3;
+const DAY_MS = 24 * 60 * 60 * 1000;
 
 const isThrottled = (message: string) => /THROTTLED|Throttled/.test(message);
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -135,9 +158,9 @@ export async function run<T>(graphql: AdminGraphql, query: string, variables: Re
 	}
 }
 
-/** Collect the IDs of every variant sold since `sinceIso`. */
-async function getSoldVariantIds(graphql: AdminGraphql, sinceIso: string) {
-	const sold = new Set<string>();
+/** Units sold per variant since `sinceIso`. */
+async function getUnitsSold(graphql: AdminGraphql, sinceIso: string) {
+	const sold = new Map<string, number>();
 	let after: string | null = null;
 	let ordersScanned = 0;
 	let truncated = false;
@@ -146,7 +169,7 @@ async function getSoldVariantIds(graphql: AdminGraphql, sinceIso: string) {
 		type Data = {
 			orders: {
 				pageInfo: { hasNextPage: boolean; endCursor: string | null };
-				nodes: { lineItems: { nodes: { variant: { id: string } | null }[] } }[];
+				nodes: { lineItems: { nodes: { quantity: number; variant: { id: string } | null }[] } }[];
 			};
 		};
 		const data: Data = await run<Data>(graphql, ORDERS_QUERY, {
@@ -159,7 +182,7 @@ async function getSoldVariantIds(graphql: AdminGraphql, sinceIso: string) {
 		for (const order of data.orders.nodes) {
 			ordersScanned++;
 			for (const li of order.lineItems.nodes) {
-				if (li.variant) sold.add(li.variant.id);
+				if (li.variant) sold.set(li.variant.id, (sold.get(li.variant.id) ?? 0) + (Number(li.quantity) || 0));
 			}
 		}
 
@@ -209,7 +232,8 @@ export async function findDeadStock(
 	const since = new Date(Date.now() - windowDays * 24 * 60 * 60 * 1000);
 	const sinceIso = since.toISOString();
 
-	const { sold, ordersScanned, truncated: ordersTruncated } = await getSoldVariantIds(graphql, sinceIso);
+	const now = Date.now();
+	const { sold, ordersScanned, truncated: ordersTruncated } = await getUnitsSold(graphql, sinceIso);
 	const { productIds: excludedProducts, truncated: collectionsTruncated } = await getProductIdsInCollections(
 		graphql,
 		exclusions.collectionIds,
@@ -218,7 +242,9 @@ export async function findDeadStock(
 	const excludedTags = new Set(exclusions.tags.map((t) => t.toLowerCase()));
 	const excluded = { byTag: 0, byCollection: 0 };
 
-	const deadVariants: DeadVariant[] = [];
+	const flaggedVariants: StockVariant[] = [];
+	const levels = Object.fromEntries(STOCK_LEVELS.map((l) => [l, { count: 0, value: 0 }])) as DeadStockReport["levels"];
+	const flagged = new Set<StockLevel>(FLAGGED_LEVELS);
 	let variantsInStock = 0;
 	let currencyCode = "USD";
 	let after: string | null = null;
@@ -248,22 +274,35 @@ export async function findDeadStock(
 			if (qty <= 0 || v.product.status !== "ACTIVE") continue;
 			variantsInStock++;
 
-			const tooNew = !includeNewProducts && new Date(v.product.createdAt) > since;
-			if (tooNew || sold.has(v.id)) continue;
+			const createdAt = new Date(v.product.createdAt);
+			const tooNew = !includeNewProducts && createdAt > since;
+			if (tooNew) continue;
 
-			// Exclusions are checked last, so the counts are "dead, but excluded".
+			// A product younger than the window is judged on the days it has existed.
+			const ageDays = (now - createdAt.getTime()) / DAY_MS;
+			const daysObserved = Math.max(1, Math.min(windowDays, ageDays));
+			const unitsSold = sold.get(v.id) ?? 0;
+			const health = classify(unitsSold, qty, daysObserved);
+
+			// Exclusions apply to every level; the counts shown are "dead, but excluded".
+			const isDead = health.level === "DEAD";
 			if (v.product.tags.some((t) => excludedTags.has(t.toLowerCase()))) {
-				excluded.byTag++;
+				if (isDead) excluded.byTag++;
 				continue;
 			}
 			if (excludedProducts.has(v.product.id)) {
-				excluded.byCollection++;
+				if (isDead) excluded.byCollection++;
 				continue;
 			}
 
 			const price = Number(v.price);
+			const tiedUpValue = Math.round(price * qty * 100) / 100;
+			levels[health.level].count++;
+			levels[health.level].value += tiedUpValue;
+			if (!flagged.has(health.level)) continue;
+
 			const cost = v.inventoryItem?.unitCost?.amount;
-			deadVariants.push({
+			flaggedVariants.push({
 				variantId: v.id,
 				productId: v.product.id,
 				productTitle: v.product.title,
@@ -272,8 +311,10 @@ export async function findDeadStock(
 				price,
 				unitCost: cost == null ? null : Number(cost),
 				quantity: qty,
-				tiedUpValue: Math.round(price * qty * 100) / 100,
+				tiedUpValue,
 				productCreatedAt: v.product.createdAt,
+				unitsSold,
+				...health,
 			});
 		}
 
@@ -282,8 +323,11 @@ export async function findDeadStock(
 		if (page === MAX_VARIANT_PAGES - 1) variantsTruncated = true;
 	}
 
-	deadVariants.sort((a, b) => b.tiedUpValue - a.tiedUpValue);
-	const totalTiedUpValue = Math.round(deadVariants.reduce((s, v) => s + v.tiedUpValue, 0) * 100) / 100;
+	const levelOrder = (l: StockLevel) => STOCK_LEVELS.indexOf(l);
+	flaggedVariants.sort((a, b) => levelOrder(a.level) - levelOrder(b.level) || b.tiedUpValue - a.tiedUpValue);
+	for (const l of STOCK_LEVELS) levels[l].value = Math.round(levels[l].value * 100) / 100;
+	const deadVariants = flaggedVariants.filter((v) => v.level === "DEAD");
+	const totalTiedUpValue = levels.DEAD.value;
 
 	return {
 		windowDays,
@@ -291,6 +335,8 @@ export async function findDeadStock(
 		ordersScanned,
 		variantsInStock,
 		deadVariants,
+		flaggedVariants,
+		levels,
 		totalTiedUpValue,
 		currencyCode,
 		truncated: ordersTruncated || variantsTruncated || collectionsTruncated,

@@ -182,7 +182,7 @@ Each task: **what to build** → **done when** (acceptance test you can do by ha
 - [x] **P4.4 Optional auto-rules** (paid plans) – "discount X% after Y days dead", still respecting cost floor, recorded as `source = RULE`.
 
 ### Phase 5 – Smarter detection (the differentiator)
-- [ ] **P5.1 Status levels** – healthy / slow / at risk / dead, based on sell-through and days of stock left, not only "zero sales".
+- [x] **P5.1 Status levels** – healthy / slow / at risk / dead, based on sell-through and days of stock left, not only "zero sales".
 - [ ] **P5.2 Seasonality guard** – don't flag items that sold in the same season last year (needs `read_all_orders`; request it).
 - [ ] **P5.3 "Why flagged" reason** on every row.
 - [ ] **P5.4 False-flag tracking** – merchant can mark "not dead"; track the rate as our quality metric.
@@ -310,6 +310,11 @@ Each task: **what to build** → **done when** (acceptance test you can do by ha
 | 2026-12-15 | At most 250 variants per shop per day, biggest value first | Caps the damage of a wrong setting; one `nodes` query |
 | 2026-12-15 | Plan gating for the rule (paid plans) is left to P6.2 | Billing doesn't exist yet |
 | 2026-12-15 | Weekly digest reports how many variants the rule marked down | Merchant sees what ran without asking |
+| 2026-12-15 | Levels by days of stock left at the window's sales rate: dead = no sales, at risk > 180 days, slow > 90 days, healthy ≤ 90 (constants in `stockLevels.ts`) | Simple and explainable; sell-through is shown too, but with a fixed window it says the same thing (sell-through = window ÷ (window + days left)) |
+| 2026-12-15 | Orders scan now reads line-item `quantity` (units sold per variant) instead of only "sold or not" | Needed for the sales rate; no extra requests |
+| 2026-12-15 | Products younger than the window are judged on their age (with "Include new products") | A 10-day-old product isn't slow just because it had 10 days to sell |
+| 2026-12-15 | `deadVariants` still means level DEAD; the daily job, auto rule, digest and trend stay on dead stock only | Auto price changes only for the strongest signal |
+| 2026-12-15 | Dead stock page: per-level totals, Dead / At risk / Slow tabs switched in the browser (no rescan); a selection can span levels, so at-risk stock can be cleared manually | Merchants can act early on slow movers without the app doing it for them |
 
 ## 8. Open questions
 
