@@ -65,6 +65,8 @@ export interface Exclusions {
 export interface DeadStockReport {
 	windowDays: number;
 	since: string;
+	/** When this scan ran (ISO). */
+	scannedAt: string;
 	ordersScanned: number;
 	variantsInStock: number;
 	/** Level DEAD only (used by the daily job, auto rule, digest). */
@@ -388,6 +390,7 @@ export async function findDeadStock(
 	return {
 		windowDays,
 		since: sinceIso,
+		scannedAt: new Date(now).toISOString(),
 		ordersScanned,
 		variantsInStock,
 		deadVariants,

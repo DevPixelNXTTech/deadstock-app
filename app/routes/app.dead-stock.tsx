@@ -21,6 +21,7 @@ import {
   skipReasonFor,
   toCents,
 } from "../lib/clearance";
+import { flagReason } from "../lib/flagReason";
 import { AT_RISK_AFTER_DAYS, FLAGGED_LEVELS, LEVEL_INFO, SLOW_AFTER_DAYS, STOCK_LEVELS } from "../lib/stockLevels";
 
 type FlaggedLevel = (typeof FLAGGED_LEVELS)[number];
@@ -115,6 +116,12 @@ export default function DeadStockPage() {
   // Which level's table is shown (switching doesn't rescan the store).
   const [level, setLevel] = useState<FlaggedLevel>("DEAD");
   const rows = report.flaggedVariants.filter((v) => v.level === level);
+  const reasonContext = {
+    windowDays: report.windowDays,
+    scannedAt: report.scannedAt,
+    seasonFrom: report.seasonality.from,
+    seasonTo: report.seasonality.to,
+  };
   const [selected, setSelected] = useState<Set<string>>(new Set());
   // Start from the discount in Settings; a non-preset value shows in the custom field.
   const [discountPct, setDiscountPct] = useState(defaultDiscountPct);
@@ -393,9 +400,7 @@ export default function DeadStockPage() {
             <s-table>
               <s-table-header-row>
                 <s-table-header>Select</s-table-header>
-                <s-table-header listSlot="primary">Product</s-table-header>
-                <s-table-header>Variant</s-table-header>
-                <s-table-header>SKU</s-table-header>
+                <s-table-header listSlot="primary">Product and why it&apos;s listed</s-table-header>
                 <s-table-header format="numeric">In stock</s-table-header>
                 <s-table-header format="currency">Price</s-table-header>
                 <s-table-header format="currency">Cost</s-table-header>
@@ -416,10 +421,20 @@ export default function DeadStockPage() {
                       )}
                     </s-table-cell>
                     <s-table-cell>
-                      <s-link href={productUrl(v.productId)} target="_blank">{v.productTitle}</s-link>
+                      <div style={{ minWidth: 240, maxWidth: 420 }}>
+                        <s-stack direction="block" gap="small-300">
+                          <s-link href={productUrl(v.productId)} target="_blank">{v.productTitle}</s-link>
+                          {(v.variantTitle !== "Default Title" || v.sku) && (
+                            <s-text color="subdued">
+                              {[v.variantTitle !== "Default Title" && v.variantTitle, v.sku && `SKU ${v.sku}`]
+                                .filter(Boolean)
+                                .join(" · ")}
+                            </s-text>
+                          )}
+                          <s-text>{flagReason(v, reasonContext)}</s-text>
+                        </s-stack>
+                      </div>
                     </s-table-cell>
-                    <s-table-cell>{v.variantTitle === "Default Title" ? "-" : v.variantTitle}</s-table-cell>
-                    <s-table-cell>{v.sku || "-"}</s-table-cell>
                     <s-table-cell>{v.quantity}</s-table-cell>
                     <s-table-cell>{money(v.price, report.currencyCode)}</s-table-cell>
                     <s-table-cell>{v.unitCost == null ? "—" : money(v.unitCost, report.currencyCode)}</s-table-cell>

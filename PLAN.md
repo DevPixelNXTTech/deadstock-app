@@ -185,7 +185,7 @@ Each task: **what to build** → **done when** (acceptance test you can do by ha
 - [x] **P5.1 Status levels** – healthy / slow / at risk / dead, based on sell-through and days of stock left, not only "zero sales".
 - [ ] **P5.2 Seasonality guard** – don't flag items that sold in the same season last year (needs `read_all_orders`; request it).
   *Code done (2026-12-15); goes live once Shopify approves `read_all_orders`: request it in the Partner Dashboard, then add it to `scopes` in `shopify.app.toml`. Tick after testing with the scope.*
-- [ ] **P5.3 "Why flagged" reason** on every row.
+- [x] **P5.3 "Why flagged" reason** on every row.
 - [ ] **P5.4 False-flag tracking** – merchant can mark "not dead"; track the rate as our quality metric.
 
 ### Phase 6 – Billing & plans
@@ -321,6 +321,9 @@ Each task: **what to build** → **done when** (acceptance test you can do by ha
 | 2026-12-15 | The app checks `currentAppInstallation.accessScopes` on every scan; without `read_all_orders` the guard is off and the page says so | Works before and after Shopify's approval without a code change |
 | 2026-12-15 | `read_all_orders` is NOT in `shopify.app.toml` until Shopify approves it | Tried it: `shopify app dev` refuses to start ("Failed to start dev preview") with an unapproved scope |
 | 2026-12-15 | Last year's season scan only runs when there is dead stock; it counts towards "partial scan" (auto rule skips that day) | No extra cost for healthy stores; never auto-discount on incomplete data |
+| 2026-12-15 | "Why flagged" is one plain sentence per row built from the same numbers that set the level (sales, stock, days left, threshold, last season's sales), in shared `flagReason.ts` | Merchants can check the logic instead of trusting a badge; reusable in emails/exports |
+| 2026-12-15 | Reason text uses the scan time from the report and UTC dates, not the browser clock | Server and browser render identical text (no hydration mismatch) |
+| 2026-12-15 | Variant and SKU moved into the product cell, with the reason under it | Room for the sentence without an extra wide column |
 
 ## 8. Open questions
 
