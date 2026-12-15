@@ -7,7 +7,7 @@
  *
  * Shops are scanned one at a time to stay well inside Shopify's rate limits;
  * one shop failing (uninstalled, token revoked, API error) doesn't stop the rest.
- * Saving the result (ScanRun) and the trend chart come in P4.2.
+ * Each successful scan is saved as a ScanRun (P4.2) for the home page trend.
  */
 import prisma from "../db.server";
 import { unauthenticated } from "../shopify.server";
@@ -63,6 +63,18 @@ export async function scanShop(shop: string, adminFor: AdminForShop = offlineAdm
 		const report = await findDeadStock(graphql, settings.windowDays, false, {
 			tags: settings.excludedTags,
 			collectionIds: settings.excludedCollections,
+		});
+		await prisma.scanRun.create({
+			data: {
+				shop,
+				windowDays: report.windowDays,
+				deadCount: report.deadVariants.length,
+				tiedUpValue: report.totalTiedUpValue.toFixed(2),
+				currencyCode: report.currencyCode,
+				ordersScanned: report.ordersScanned,
+				variantsChecked: report.variantsInStock,
+				truncated: report.truncated,
+			},
 		});
 		return {
 			shop,

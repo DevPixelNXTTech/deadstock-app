@@ -177,7 +177,7 @@ Each task: **what to build** → **done when** (acceptance test you can do by ha
 
 ### Phase 4 – Scheduled scans + weekly digest
 - [x] **P4.1 Scheduler** – daily scan per installed shop (node-cron in the app process, or OS cron calling a protected internal route). Uses offline sessions.
-- [ ] **P4.2 Save `ScanRun`** + trend chart on the home page (dead count and value over time).
+- [x] **P4.2 Save `ScanRun`** + trend chart on the home page (dead count and value over time).
 - [ ] **P4.3 Weekly email digest** – new dead items, value tied up, cash recovered. SMTP or a transactional email service.
 - [ ] **P4.4 Optional auto-rules** (paid plans) – "discount X% after Y days dead", still respecting cost floor, recorded as `source = RULE`.
 
@@ -290,6 +290,11 @@ Each task: **what to build** → **done when** (acceptance test you can do by ha
 | 2026-12-14 | Scans only shops with an offline session that finished onboarding, one shop at a time; a failing shop is logged and skipped | Respects rate limits; one bad token doesn't stop the rest |
 | 2026-12-14 | Endpoint returns 202 and runs in the background (`?wait=1` waits); one run at a time per process (409) | Many shops can take longer than an HTTP timeout |
 | 2026-12-14 | Secret compared in constant time; refused (503) if unset or shorter than 32 characters; `/internal/` to be blocked in Nginx | A weak or missing secret must not leave the job open |
+| 2026-12-15 | `ScanRun` is written only by the daily job, not by opening the Dead stock page | One comparable point per day; ad-hoc scans with other windows or "include new" would make the line jump |
+| 2026-12-15 | Trend shows the last 90 days, one point per shop-local day (the last scan of that day wins) | Days match the merchant's calendar; re-runs on the same day don't add points |
+| 2026-12-15 | Two charts (count, value) instead of one with two y-axes; days without a scan are left as gaps, never filled in | Dual axes mislead; inventing points would show data we don't have |
+| 2026-12-15 | Hand-written SVG chart, no chart library; keyboard and screen-reader support (slider role, arrow keys) plus a "Show as table" view | Small bundle, Polaris look, accessible |
+| 2026-12-15 | Values a route component needs (e.g. `TREND_DAYS`) live in shared files, never in `*.server.ts` | Importing a value from a `.server` module breaks the client bundle and the page stops hydrating |
 
 ## 8. Open questions
 

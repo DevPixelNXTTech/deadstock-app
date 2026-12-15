@@ -3,12 +3,15 @@ import { useLoaderData } from "react-router";
 import { boundary } from "@shopify/shopify-app-react-router/server";
 import { authenticate } from "../shopify.server";
 import { getShopInfo } from "../lib/clearanceHistory.server";
-import { getCashRecovered, type SalesTotals } from "../lib/stats.server";
+import { getCashRecovered, getScanTrend, type SalesTotals } from "../lib/stats.server";
+import { TREND_DAYS, type TrendPoint } from "../lib/trend";
+import { TrendChart } from "../components/TrendChart";
 
 export const loader = async ({ request }: LoaderFunctionArgs) => {
   const { admin, session } = await authenticate.admin(request);
   const [cash, shop] = await Promise.all([getCashRecovered(session.shop), getShopInfo(admin.graphql)]);
-  return { cash, currencyCode: shop.currencyCode };
+  const trend = await getScanTrend(session.shop, shop.timeZone);
+  return { cash, currencyCode: shop.currencyCode, trend };
 };
 
 function formatMoney(amount: string, currencyCode: string) {
@@ -29,8 +32,82 @@ function Totals({ heading, totals, currencyCode }: { heading: string; totals: Sa
   );
 }
 
+const longDate = (date: string) =>
+  new Intl.DateTimeFormat("en", { dateStyle: "medium", timeZone: "UTC" }).format(Date.parse(`${date}T00:00:00Z`));
+
+function DeadStockTrend({ trend, currencyCode }: { trend: TrendPoint[]; currencyCode: string }) {
+  const count = (n: number) => new Intl.NumberFormat("en").format(n);
+  const money = (n: number) => new Intl.NumberFormat("en", { style: "currency", currency: currencyCode }).format(n);
+  const compactMoney = (n: number) =>
+    new Intl.NumberFormat("en", { style: "currency", currency: currencyCode, notation: "compact" }).format(n);
+
+  if (trend.length < 2) {
+    return (
+      <s-section heading="Dead stock trend">
+        <s-paragraph>
+          {trend.length === 0
+            ? "The trend appears after the daily scans have run on two days."
+            : `First daily scan done (${longDate(trend[0].date)}: ${count(trend[0].deadCount)} dead variants, ${money(trend[0].tiedUpValue)} tied up). The trend appears after the next one.`}
+        </s-paragraph>
+      </s-section>
+    );
+  }
+
+  const latest = trend[trend.length - 1];
+  return (
+    <s-section heading="Dead stock trend">
+      <s-stack direction="block" gap="base">
+        <s-text color="subdued">{`Daily scans, last ${TREND_DAYS} days. Each point is the last scan of that day.`}</s-text>
+        {/* Plain CSS grid: two columns, one column on narrow screens. */}
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(260px, 1fr))", gap: 16 }}>
+          <div style={{ minWidth: 0 }}>
+            <s-text color="subdued">Dead variants</s-text>
+            <s-heading>{count(latest.deadCount)}</s-heading>
+            <TrendChart
+              label="Dead variants"
+              points={trend.map((p) => ({ date: p.date, value: p.deadCount }))}
+              format={count}
+            />
+          </div>
+          <div style={{ minWidth: 0 }}>
+            <s-text color="subdued">Value tied up (at retail)</s-text>
+            <s-heading>{money(latest.tiedUpValue)}</s-heading>
+            <TrendChart
+              label="Value tied up"
+              points={trend.map((p) => ({ date: p.date, value: p.tiedUpValue }))}
+              format={money}
+              axisFormat={compactMoney}
+            />
+          </div>
+        </div>
+        <details>
+          <summary style={{ cursor: "pointer" }}>Show as table</summary>
+          <s-table>
+            <s-table-header-row>
+              <s-table-header>Date</s-table-header>
+              <s-table-header format="numeric">Dead variants</s-table-header>
+              <s-table-header format="currency">Value tied up</s-table-header>
+              <s-table-header format="numeric">Window</s-table-header>
+            </s-table-header-row>
+            <s-table-body>
+              {[...trend].reverse().map((p) => (
+                <s-table-row key={p.date}>
+                  <s-table-cell>{`${longDate(p.date)}${p.truncated ? " (partial scan)" : ""}`}</s-table-cell>
+                  <s-table-cell>{count(p.deadCount)}</s-table-cell>
+                  <s-table-cell>{money(p.tiedUpValue)}</s-table-cell>
+                  <s-table-cell>{`${p.windowDays} days`}</s-table-cell>
+                </s-table-row>
+              ))}
+            </s-table-body>
+          </s-table>
+        </details>
+      </s-stack>
+    </s-section>
+  );
+}
+
 export default function Index() {
-  const { cash, currencyCode } = useLoaderData<typeof loader>();
+  const { cash, currencyCode, trend } = useLoaderData<typeof loader>();
 
   return (
     <s-page heading="Overview">
@@ -54,6 +131,7 @@ export default function Index() {
           </s-stack>
         </s-stack>
       </s-section>
+      <DeadStockTrend trend={trend} currencyCode={currencyCode} />
     </s-page>
   );
 }

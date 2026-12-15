@@ -108,3 +108,20 @@ model ClearanceSale {
   @@unique([itemId, orderId])
   @@index([shop, orderedAt])
 }
+
+/// One daily dead-stock scan of a shop (P4.2), written by the daily scan job.
+/// The home page trend uses the last scan of each day.
+model ScanRun {
+  id              String   @id @default(cuid())
+  shop            String
+  windowDays      Int
+  deadCount       Int
+  tiedUpValue     Decimal  @db.Decimal(14, 2) // retail value (price × qty), shop currency
+  currencyCode    String   @db.VarChar(3)
+  ordersScanned   Int
+  variantsChecked Int
+  truncated       Boolean
+  createdAt       DateTime @default(now())
+
+  @@index([shop, createdAt])
+}
