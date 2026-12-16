@@ -97,6 +97,30 @@ export async function getPlan(shop: string): Promise<PlanId> {
 	return row && (row.plan === "FREE" || isPaidPlan(row.plan)) ? (row.plan as PlanId) : "FREE";
 }
 
-export async function getFirstPaidAt(shop: string) {
-	return (await prisma.subscription.findUnique({ where: { shop }, select: { firstPaidAt: true } }))?.firstPaidAt ?? null;
+const SUBSCRIPTION_STATUS_QUERY = `#graphql
+  query SubscriptionStatus($id: ID!) { node(id: $id) { ... on AppSubscription { id status } } }`;
+
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/**
+ * Status of the charge the merchant just approved or declined (Shopify adds
+ * `charge_id` to the return URL). Shopify activates an approved subscription
+ * a moment after the redirect, so wait while it is still PENDING/ACCEPTED.
+ * Returns null for an unknown charge.
+ */
+export async function waitForChargeStatus(
+	graphql: AdminGraphql,
+	chargeId: string,
+	{ tries = 6, delayMs = 750 } = {},
+): Promise<string | null> {
+	if (!/^\d+$/.test(chargeId)) return null;
+	const id = `gid://shopify/AppSubscription/${chargeId}`;
+	let status: string | null = null;
+	for (let i = 0; i < tries; i++) {
+		const data = await run<{ node: { status?: string } | null }>(graphql, SUBSCRIPTION_STATUS_QUERY, { id });
+		status = data.node?.status ?? null;
+		if (status !== "PENDING" && status !== "ACCEPTED") return status;
+		await sleep(delayMs);
+	}
+	return status;
 }

@@ -190,9 +190,8 @@ Each task: **what to build** → **done when** (acceptance test you can do by ha
 - [x] **P5.5 Multi-location visibility** – where flagged stock sits: per-location totals, a location filter, and the per-location split on every row.
 
 ### Phase 6 – Billing & plans
-- [ ] **P6.1** Plans via Shopify Billing API (`billing.require` / `billing.request`):
+- [x] **P6.1** Plans via Shopify Billing API (`billing.require` / `billing.request`):
   Free (200 variants) · Starter $12 (1,000) · Growth $29 (5,000) · Scale $59 (unlimited). 14-day trial on paid plans.
-  *Code done (2026-12-16): Plans page, subscribe/switch/cancel, plan cache + webhook. Blocked: Shopify refuses billing until the app has **public distribution** (Partner Dashboard → Distribution). Tick after a test charge goes through.*
 - [ ] **P6.2** Feature gates per plan (auto-rules, digest, multi-location on Growth+).
 - [ ] **P6.3** Test with test charges on the dev store; upgrade, downgrade, cancel.
 
@@ -344,6 +343,8 @@ Each task: **what to build** → **done when** (acceptance test you can do by ha
 | 2026-12-16 | Plan switches apply immediately (`APPLY_IMMEDIATELY`); Shopify prorates. Switching to Free cancels the subscription (prorated) after a confirm dialog | Predictable for merchants; no "pending downgrade" state to track |
 | 2026-12-16 | Shopify is the source of truth; `Subscription` row is a cache refreshed on the Plans page, in actions before acting, by `app_subscriptions/update` and by the daily scan | Gates (P6.2) read the cache without an API call; a missed webhook heals within a day |
 | 2026-12-16 | Plan cards follow the P6.2 line: auto rule, weekly digest and multi-location on Growth+; Starter = more variants. What "variants" counts is decided in P6.2 | Keep P6.1 to billing; enforcement and the limit's meaning together |
+| 2026-12-16 | Dev app "clearance - local" set to **public distribution** (never listed); the App Store app will be a separate production app (P10.1) | Shopify refuses the Billing API, even test charges, without public distribution; `npm run dev` rewrites the dev app's URLs, so it can't double as the live app |
+| 2026-12-16 | On return from Shopify's approval page, read the `charge_id` subscription's status and wait (≤ ~4 s) while PENDING/ACCEPTED; banner by status (active / declined / still confirming / none for a since-cancelled charge) | Shopify activates the charge a moment after redirecting; reading too early showed "not approved" for an approved charge |
 
 ## 8. Open questions
 

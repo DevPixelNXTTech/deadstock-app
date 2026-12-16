@@ -4,7 +4,7 @@ import { useFetcher, useLoaderData } from "react-router";
 import { useAppBridge } from "@shopify/app-bridge-react";
 import { boundary } from "@shopify/shopify-app-react-router/server";
 import { authenticate } from "../shopify.server";
-import { syncPlan } from "../lib/billing.server";
+import { syncPlan, waitForChargeStatus } from "../lib/billing.server";
 import {
   PLAN_IDS,
   PLANS,
@@ -20,9 +20,19 @@ const CANCEL_MODAL_ID = "cancel-plan-modal";
 
 export const loader = async ({ request }: LoaderFunctionArgs) => {
   const { admin, session } = await authenticate.admin(request);
-  const state = await syncPlan(admin.graphql, session.shop);
   // Shopify adds charge_id when the merchant comes back from the approval page.
-  const returned = new URL(request.url).searchParams.has("charge_id");
+  // Read that charge's status first: an approved one turns ACTIVE a moment later.
+  const chargeId = new URL(request.url).searchParams.get("charge_id");
+  const chargeStatus = chargeId ? await waitForChargeStatus(admin.graphql, chargeId) : null;
+  const state = await syncPlan(admin.graphql, session.shop);
+  // Banner for the charge in the URL. It stays in the URL after later actions, so a charge
+  // that has since been cancelled or expired gets no banner.
+  const returned =
+    chargeStatus === "ACTIVE" || chargeStatus === "DECLINED"
+      ? chargeStatus
+      : chargeStatus === "PENDING" || chargeStatus === "ACCEPTED"
+        ? "PENDING"
+        : null;
   return {
     plan: state.plan,
     status: state.status,
@@ -109,14 +119,19 @@ export default function PlansPage() {
 
   return (
     <s-page heading="Plans">
-      {returned && plan !== "FREE" && (
+      {returned === "ACTIVE" && plan !== "FREE" && (
         <s-banner tone="success" heading={`You're on ${PLANS[plan].name}`}>
           Thanks! Your plan is active{inTrial && trialEndsAt ? `; the free trial runs until ${shortDate(trialEndsAt)}` : ""}.
         </s-banner>
       )}
-      {returned && plan === "FREE" && (
+      {returned === "DECLINED" && (
         <s-banner tone="warning" heading="Plan not changed">
-          The charge wasn&apos;t approved, so you&apos;re still on Free.
+          {`The charge wasn't approved, so you're still on ${PLANS[plan].name}.`}
+        </s-banner>
+      )}
+      {returned === "PENDING" && (
+        <s-banner tone="info" heading="Confirming your plan">
+          Shopify is still confirming the new plan. Refresh this page in a minute.
         </s-banner>
       )}
 
