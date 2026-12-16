@@ -207,11 +207,12 @@ Each task: **what to build** → **done when** (acceptance test you can do by ha
 ### Phase 8 – Large stores
 - [x] **P8.1** Replace paged scan with Bulk Operations (`bulkOperationRunQuery`) for orders and variants; poll or use the `bulk_operations/finish` webhook.
   *Done 2026-12-16: `app/lib/bulk.server.ts` (start, poll `bulkOperation(id)`, stream JSONL); `findDeadStock` reads paged or bulk with one classification; daily scan uses mode "auto". Tested: 20 checks on a fake store (bulk = paged report, auto choices, fallback, failure/timeout); live on the dev store: bulk denied → fell back to pages with the same result; after enabling bulk queries (IP allowlist), bulk and paged gave the same report (bulk 8.4 s vs paged 1.8 s on 20 variants).*
-- [ ] **P8.2** Background scan with progress indicator instead of scanning on page load.
+- [x] **P8.2** Background scan with progress indicator instead of scanning on page load.
+  *Done 2026-12-16: `app/lib/scanJobs.server.ts` (in-process jobs, reuse running/recent scans, invalidated on price changes); Dead stock page waits up to 3 s, else shows progress (phase + counts) and polls; "Scanned N min ago" + Rescan; page scans use mode "auto" (bulk on big stores). Marks applied after the scan (`applyMarks`). Tested: 18 unit checks + earlier suites; in the browser with bulk forced (≈8 s): progress screen → report, reload served from cache, Rescan shows progress again; auto mode on the dev store loads directly.*
 - [ ] **P8.3** Test with 10,000+ variants (generate test data).
 
 ### Phase 9 – Deploy to OCI
-- [ ] **P9.1** VM: Node LTS, PM2, Nginx, Certbot (Let's Encrypt), MariaDB/MySQL bound to localhost.
+- [ ] **P9.1** VM: Node LTS, PM2 (fork mode, one instance: scan jobs are in memory, P8.2), Nginx, Certbot (Let's Encrypt), MariaDB/MySQL bound to localhost.
 - [ ] **P9.2** Open ports 80/443 in **both** the OCI security list and the VM firewall.
 - [ ] **P9.3** Production env vars; `npm run build` + `npm run setup` (prisma migrate deploy); PM2 startup on reboot.
 - [ ] **P9.4** `shopify app deploy` with the production URL; enable bulk queries for the production app with the server's IP allowlisted (P8.1); daily DB backup (mysqldump + copy off the server).
@@ -371,6 +372,10 @@ Each task: **what to build** → **done when** (acceptance test you can do by ha
 | 2026-12-16 | Any bulk failure falls back to paged reads (capped, marked truncated) and is logged with the reason | Shopify withdraws bulk access after 60 days without use, and it needs an IP allowlist; a scan must never fail because of that |
 | 2026-12-16 | Bulk variants are sorted by numeric ID before classifying | Same order as paged reads, so the plan limit picks the same variants |
 | 2026-12-16 | Bulk queries need an IP allowlist in the Dev Dashboard. Dev app: the developer's current home IP (update it if it changes); production app: the OCI server's fixed IP (P9) | Shopify requires it to enable bulk queries |
+| 2026-12-16 | Dead stock page: scan in a background job, wait up to 3 s, else show progress and poll every second | Small stores see no change; big stores (bulk, minutes) get feedback instead of a timed-out request |
+| 2026-12-16 | Finished scans reused for 30 min per shop + window + "include new" (inputs fingerprinted: exclusions, plan limit, locations); cleared after apply/revert/restore; Rescan button | Marking, tab switches and returning to the page don't rescan a big store; price changes always show fresh numbers |
+| 2026-12-16 | "Not dead" marks applied after the scan (`applyMarks`), not inside it. A marked variant keeps its scanned level (e.g. Seasonal if it sold last season) but stays out of every count | Lets a cached scan serve mark/unmark instantly; the old "marked stays Dead" was a side effect, not a rule |
+| 2026-12-16 | Scan jobs live in memory, so the app must run as ONE Node process (PM2 fork mode, 1 instance) | No queue/Redis needed at this size; several processes would each scan separately |
 
 ## 8. Open questions
 

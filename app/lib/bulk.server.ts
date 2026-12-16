@@ -51,6 +51,8 @@ export interface BulkOptions {
 	/** Replaceable in tests. */
 	fetchFile?: FetchFile;
 	sleep?: (ms: number) => Promise<void>;
+	/** Called on every status check with the records Shopify has written so far (progress, P8.2). */
+	onStatus?: (objects: number) => void;
 }
 
 type Status = {
@@ -115,6 +117,7 @@ export async function runBulkQuery(
 		const data = await run<{ bulkOperation: Status | null }>(graphql, STATUS_QUERY, { id });
 		status = data.bulkOperation;
 		if (!status) throw new BulkError(`Bulk operation ${id} not found`, "NOT_FOUND");
+		options.onStatus?.(Number(status.objectCount) || 0);
 		if (status.status === "COMPLETED") break;
 		if (["FAILED", "CANCELED", "CANCELING", "EXPIRED"].includes(status.status)) {
 			throw new BulkError(`Bulk operation ${status.status.toLowerCase()}${status.errorCode ? ` (${status.errorCode})` : ""}`, status.errorCode ?? status.status);

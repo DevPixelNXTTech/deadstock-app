@@ -134,7 +134,31 @@ export interface ScanOptions {
 	mode?: ScanMode;
 	/** Bulk polling/download settings (tests). */
 	bulk?: BulkOptions;
+	/** P8.2: updated in place while the scan runs, for the progress view. */
+	progress?: ScanProgress;
 }
+
+/** What a running scan is doing (P8.2). Counts are records read so far. */
+export interface ScanProgress {
+	phase: "starting" | "orders" | "variants" | "seasonality" | "locations" | "done";
+	ordersRead: number;
+	variantsRead: number;
+	/** Shopify's count of in-stock variants, when known (auto mode on big stores). */
+	variantsTotal: number | null;
+	/** Reading with a bulk operation (Shopify prepares a file first). */
+	bulk: boolean;
+	/** Records in Shopify's bulk file so far, while it is being prepared. */
+	bulkObjects: number;
+}
+
+export const newScanProgress = (): ScanProgress => ({
+	phase: "starting",
+	ordersRead: 0,
+	variantsRead: 0,
+	variantsTotal: null,
+	bulk: false,
+	bulkObjects: 0,
+});
 
 // Keep each request well under Shopify's 1,000-point query cost limit.
 const ORDERS_PAGE_SIZE = 20;
@@ -301,7 +325,13 @@ async function withBulk<T>(
 }
 
 /** Units sold per variant in the orders matching `search` (Shopify order search syntax). */
-async function getUnitsSold(graphql: AdminGraphql, search: string, mode: ScanMode = "paged", bulk: BulkOptions = {}): Promise<UnitsSold> {
+async function getUnitsSold(
+	graphql: AdminGraphql,
+	search: string,
+	mode: ScanMode = "paged",
+	bulk: BulkOptions = {},
+	progress: ScanProgress = newScanProgress(),
+): Promise<UnitsSold> {
 	let useBulk = mode === "bulk";
 	if (mode === "auto") {
 		type Data = { ordersCount: { count: number; precision: string } | null };
@@ -309,11 +339,31 @@ async function getUnitsSold(graphql: AdminGraphql, search: string, mode: ScanMod
 		const c = data.ordersCount;
 		useBulk = !!c && (c.count > MAX_ORDER_PAGES * ORDERS_PAGE_SIZE || c.precision === "AT_LEAST");
 	}
-	const r = await withBulk(useBulk, () => getUnitsSoldBulk(graphql, search, bulk), () => getUnitsSoldPaged(graphql, search), "orders");
+	const r = await withBulk(
+		useBulk,
+		() => {
+			progress.bulk = true;
+			return getUnitsSoldBulk(graphql, search, withBulkProgress(bulk, progress), progress);
+		},
+		() => {
+			progress.bulk = false;
+			return getUnitsSoldPaged(graphql, search, progress);
+		},
+		"orders",
+	);
 	return { ...r.value, source: r.source, fallback: r.fallback };
 }
 
-async function getUnitsSoldBulk(graphql: AdminGraphql, search: string, bulk: BulkOptions) {
+/** Show "Shopify is preparing N records" while a bulk file is being built. */
+const withBulkProgress = (bulk: BulkOptions, progress: ScanProgress): BulkOptions => ({
+	...bulk,
+	onStatus: (objects) => {
+		progress.bulkObjects = objects;
+		bulk.onStatus?.(objects);
+	},
+});
+
+async function getUnitsSoldBulk(graphql: AdminGraphql, search: string, bulk: BulkOptions, progress: ScanProgress) {
 	const sold = new Map<string, number>();
 	let ordersScanned = 0;
 	await runBulkQuery(
@@ -322,6 +372,7 @@ async function getUnitsSoldBulk(graphql: AdminGraphql, search: string, bulk: Bul
 		(line) => {
 			if (!line.__parentId) {
 				ordersScanned++; // an order
+				progress.ordersRead++;
 				return;
 			}
 			const variantId = (line.variant as { id?: string } | null)?.id;
@@ -332,7 +383,7 @@ async function getUnitsSoldBulk(graphql: AdminGraphql, search: string, bulk: Bul
 	return { sold, ordersScanned, truncated: false };
 }
 
-async function getUnitsSoldPaged(graphql: AdminGraphql, search: string) {
+async function getUnitsSoldPaged(graphql: AdminGraphql, search: string, progress: ScanProgress) {
 	const sold = new Map<string, number>();
 	let after: string | null = null;
 	let ordersScanned = 0;
@@ -354,6 +405,7 @@ async function getUnitsSoldPaged(graphql: AdminGraphql, search: string) {
 
 		for (const order of data.orders.nodes) {
 			ordersScanned++;
+			progress.ordersRead++;
 			for (const li of order.lineItems.nodes) {
 				if (li.variant) sold.set(li.variant.id, (sold.get(li.variant.id) ?? 0) + (Number(li.quantity) || 0));
 			}
@@ -496,7 +548,9 @@ export async function findDeadStock(
 
 	const now = Date.now();
 	const mode = options.mode ?? "paged";
-	const orders = await getUnitsSold(graphql, `created_at:>='${sinceIso}' AND -status:cancelled`, mode, options.bulk);
+	const progress = options.progress ?? newScanProgress();
+	progress.phase = "orders";
+	const orders = await getUnitsSold(graphql, `created_at:>='${sinceIso}' AND -status:cancelled`, mode, options.bulk, progress);
 	const { sold, ordersScanned, truncated: ordersTruncated } = orders;
 	let bulkFallback = orders.fallback;
 	const { productIds: excludedProducts, truncated: collectionsTruncated } = await getProductIdsInCollections(
@@ -506,8 +560,6 @@ export async function findDeadStock(
 	// Shopify treats tags case-insensitively, so do we.
 	const excludedTags = new Set(exclusions.tags.map((t) => t.toLowerCase()));
 	const excluded = { byTag: 0, byCollection: 0 };
-	const notDead = new Set(exclusions.notDeadVariantIds ?? []);
-	const markedNotDead = { count: 0, value: 0 };
 
 	const flaggedVariants: StockVariant[] = [];
 	const levels = Object.fromEntries(STOCK_LEVELS.map((l) => [l, { count: 0, value: 0 }])) as DeadStockReport["levels"];
@@ -521,6 +573,7 @@ export async function findDeadStock(
 
 	/** Classify one variant. Returns false when the plan limit is reached (stop reading). */
 	const consider = (v: VariantNode): boolean => {
+		progress.variantsRead++;
 		const qty = v.inventoryQuantity ?? 0;
 		if (qty <= 0 || v.product.status !== "ACTIVE") return true;
 		// Plan limit: the first `limit` in-stock variants (Shopify's ID order, oldest first).
@@ -553,15 +606,9 @@ export async function findDeadStock(
 
 		const price = Number(v.price);
 		const tiedUpValue = Math.round(price * qty * 100) / 100;
-		const marked = notDead.has(v.id) && flagged.has(health.level);
-		if (marked) {
-			markedNotDead.count++;
-			markedNotDead.value += tiedUpValue;
-		} else {
-			levels[health.level].count++;
-			levels[health.level].value += tiedUpValue;
-			if (!flagged.has(health.level)) return true;
-		}
+		levels[health.level].count++;
+		levels[health.level].value += tiedUpValue;
+		if (!flagged.has(health.level)) return true;
 
 		const cost = v.inventoryItem?.unitCost?.amount;
 		flaggedVariants.push({
@@ -578,13 +625,15 @@ export async function findDeadStock(
 			unitsSold,
 			...health,
 			lastSeasonUnits: 0,
-			markedNotDead: marked,
+			markedNotDead: false, // set by applyMarks
 			byLocation: [],
 		});
 		return true;
 	};
 
 	const readPaged = async () => {
+		progress.bulk = false;
+		progress.variantsRead = 0;
 		for (let page = 0; page < MAX_VARIANT_PAGES; page++) {
 			type Data = {
 				shop: { currencyCode: string };
@@ -600,8 +649,10 @@ export async function findDeadStock(
 	};
 
 	const readBulk = async () => {
+		progress.bulk = true;
+		progress.bulkObjects = 0;
 		const nodes: VariantNode[] = [];
-		await runBulkQuery(graphql, BULK_VARIANTS_QUERY, (line) => nodes.push(line as unknown as VariantNode), options.bulk);
+		await runBulkQuery(graphql, BULK_VARIANTS_QUERY, (line) => nodes.push(line as unknown as VariantNode), withBulkProgress(options.bulk ?? {}, progress));
 		currencyCode = (await run<{ shop: { currencyCode: string } }>(graphql, SHOP_CURRENCY_QUERY, {})).shop.currencyCode;
 		// Same order as the paged read (ID order), so the plan limit picks the same variants.
 		nodes.sort((a, b) => compareGid(a.id, b.id));
@@ -613,8 +664,10 @@ export async function findDeadStock(
 	let useBulkVariants = mode === "bulk";
 	if (mode === "auto" && (limit == null || limit > PAGED_VARIANT_CAP)) {
 		inStockCount = await countInStock(graphql);
+		progress.variantsTotal = inStockCount?.count ?? null;
 		useBulkVariants = !!inStockCount && (inStockCount.count > PAGED_VARIANT_CAP || inStockCount.atLeast);
 	}
+	progress.phase = "variants";
 	const variantsRead = await withBulk(useBulkVariants, readBulk, readPaged, "variants");
 	bulkFallback ??= variantsRead.fallback;
 
@@ -629,13 +682,15 @@ export async function findDeadStock(
 	let seasonTruncated = false;
 	if (await hasAllOrdersAccess(graphql)) {
 		seasonality.status = "ON";
-		const dead = flaggedVariants.filter((v) => v.level === "DEAD" && !v.markedNotDead);
+		const dead = flaggedVariants.filter((v) => v.level === "DEAD");
 		if (dead.length > 0) {
+			progress.phase = "seasonality";
 			const lastSeason = await getUnitsSold(
 				graphql,
 				`created_at:>='${seasonality.from}' AND created_at:<='${seasonality.to}' AND -status:cancelled`,
 				mode,
 				options.bulk,
+				progress,
 			);
 			bulkFallback ??= lastSeason.fallback;
 			seasonality.ordersScanned = lastSeason.ordersScanned;
@@ -665,6 +720,7 @@ export async function findDeadStock(
 	let locations: LocationSummary[] = [];
 	let locationsPartial = false;
 	if (options.withLocations && flaggedVariants.length > 0) {
+		progress.phase = "locations";
 		const stock = await loadStockByLocation(graphql, flaggedVariants);
 		if (stock) {
 			locations = summarizeByLocation(flaggedVariants, stock.names);
@@ -675,11 +731,11 @@ export async function findDeadStock(
 	const levelOrder = (l: StockLevel) => STOCK_LEVELS.indexOf(l);
 	flaggedVariants.sort((a, b) => levelOrder(a.level) - levelOrder(b.level) || b.tiedUpValue - a.tiedUpValue);
 	for (const l of STOCK_LEVELS) levels[l].value = Math.round(levels[l].value * 100) / 100;
-	markedNotDead.value = Math.round(markedNotDead.value * 100) / 100;
-	const deadVariants = flaggedVariants.filter((v) => v.level === "DEAD" && !v.markedNotDead);
+	const deadVariants = flaggedVariants.filter((v) => v.level === "DEAD");
 	const totalTiedUpValue = levels.DEAD.value;
+	progress.phase = "done";
 
-	return {
+	const report: DeadStockReport = {
 		windowDays,
 		since: sinceIso,
 		scannedAt: new Date(now).toISOString(),
@@ -688,7 +744,7 @@ export async function findDeadStock(
 		deadVariants,
 		flaggedVariants,
 		levels,
-		markedNotDead,
+		markedNotDead: { count: 0, value: 0 },
 		totalTiedUpValue,
 		currencyCode,
 		truncated: ordersTruncated || variantsTruncated || collectionsTruncated || seasonTruncated,
@@ -698,6 +754,44 @@ export async function findDeadStock(
 		locationsPartial,
 		variantLimit: limit == null ? null : { limit, reached: limitReached, storeTotal, storeTotalAtLeast },
 		sources: { orders: orders.source, variants: variantsRead.source, bulkFallback },
+	};
+	return applyMarks(report, exclusions.notDeadVariantIds ?? []);
+}
+
+/**
+ * Apply the merchant's "not dead" marks (P5.4) to a scan result. Marked
+ * variants stay listed (Marked tab) but leave their level's count and value,
+ * the dead list and the location summary.
+ *
+ * Kept separate from the scan (P8.2) so a cached scan can be reused when
+ * the merchant marks or unmarks a variant: no rescan needed. Never changes
+ * `report`; expects one without marks.
+ */
+export function applyMarks(report: DeadStockReport, notDeadVariantIds: Iterable<string>): DeadStockReport {
+	const notDead = new Set(notDeadVariantIds);
+	if (notDead.size === 0) return report;
+	const levels = Object.fromEntries(STOCK_LEVELS.map((l) => [l, { ...report.levels[l] }])) as DeadStockReport["levels"];
+	const markedNotDead = { count: 0, value: 0 };
+	const flaggedVariants = report.flaggedVariants.map((v) => {
+		if (!notDead.has(v.variantId)) return v;
+		levels[v.level].count--;
+		levels[v.level].value -= v.tiedUpValue;
+		markedNotDead.count++;
+		markedNotDead.value += v.tiedUpValue;
+		return { ...v, markedNotDead: true };
+	});
+	const round = (n: number) => Math.round(n * 100) / 100;
+	for (const l of STOCK_LEVELS) levels[l].value = round(levels[l].value);
+	markedNotDead.value = round(markedNotDead.value);
+	const names = new Map(report.locations.map((l) => [l.id, l.name]));
+	return {
+		...report,
+		levels,
+		markedNotDead,
+		flaggedVariants,
+		deadVariants: flaggedVariants.filter((v) => v.level === "DEAD" && !v.markedNotDead),
+		totalTiedUpValue: levels.DEAD.value,
+		locations: report.locations.length ? summarizeByLocation(flaggedVariants, names) : report.locations,
 	};
 }
 

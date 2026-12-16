@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { ActionFunctionArgs, HeadersFunction, LoaderFunctionArgs } from "react-router";
-import { useFetcher, useLoaderData } from "react-router";
+import { useFetcher, useLoaderData, useRevalidator } from "react-router";
 import { useAppBridge } from "@shopify/app-bridge-react";
 import { boundary } from "@shopify/shopify-app-react-router/server";
 import { authenticate } from "../shopify.server";
 import prisma from "../db.server";
-import { findDeadStock, getLocationsCount } from "../lib/deadStock.server";
+import { applyMarks, findDeadStock, getLocationsCount, type ScanProgress } from "../lib/deadStock.server";
+import { getOrStartScan, invalidateScans, scanKey, waitForScan } from "../lib/scanJobs.server";
 import { getPlan } from "../lib/billing.server";
 import { PLANS, hasFeature, planNameFor } from "../lib/plans";
 import { LIVE_ITEM_STATUSES, applyClearance } from "../lib/clearance.server";
@@ -38,6 +39,8 @@ const VARIANT_GID = /^gid:\/\/shopify\/ProductVariant\/\d+$/;
 const PRODUCT_GID = /^gid:\/\/shopify\/Product\/\d+$/;
 
 const MODAL_ID = "apply-clearance-modal";
+/** P8.2: how long a page load waits for the scan before showing progress instead. */
+const SCAN_WAIT_MS = 3000;
 
 export const loader = async ({ request }: LoaderFunctionArgs) => {
   const { admin, session } = await authenticate.admin(request);
@@ -49,15 +52,41 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
   // Useful on a fresh dev store, where every product is newer than the window.
   const includeNew = url.searchParams.get("includeNew") === "1";
   const shop = session.shop;
-  const marks = await getActiveMarks(shop);
   // P6.2: the plan sets how many in-stock variants are scanned and whether locations are read.
   const plan = await getPlan(shop);
   const multiLocation = hasFeature(plan, "MULTI_LOCATION");
-  const report = await findDeadStock(admin.graphql, windowDays, includeNew, {
-    tags: settings.excludedTags,
-    collectionIds: settings.excludedCollections,
-    notDeadVariantIds: [...marks.keys()],
-  }, { withLocations: multiLocation, variantLimit: PLANS[plan].variantLimit });
+  const variantLimit = PLANS[plan].variantLimit;
+  const exclusions = { tags: settings.excludedTags, collectionIds: settings.excludedCollections };
+
+  // P8.2: scan in the background (bulk on big stores), reuse a running or recent scan.
+  // Marks are applied below, so marking a variant doesn't need a rescan.
+  const job = getOrStartScan(
+    shop,
+    scanKey(shop, windowDays, includeNew),
+    JSON.stringify({ exclusions, variantLimit, multiLocation }),
+    (progress) =>
+      findDeadStock(admin.graphql, windowDays, includeNew, exclusions, {
+        withLocations: multiLocation,
+        variantLimit,
+        mode: "auto",
+        progress,
+      }),
+  );
+  await waitForScan(job, SCAN_WAIT_MS);
+  if (job.error) {
+    return { status: "failed" as const, error: job.error, windowDays, includeNew };
+  }
+  if (!job.report) {
+    return {
+      status: "scanning" as const,
+      progress: { ...job.progress },
+      elapsedSec: Math.round((Date.now() - job.startedAt) / 1000),
+      windowDays,
+      includeNew,
+    };
+  }
+  const marks = await getActiveMarks(shop);
+  const report = applyMarks(job.report, marks.keys());
   // On lower plans, mention the location view only to shops that have more than one location.
   const lockedLocations = multiLocation ? 0 : await getLocationsCount(admin.graphql).catch(() => 0);
 
@@ -68,7 +97,10 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
   const onClearanceIds = [...new Set(live.map((i) => i.variantId))];
 
   return {
+    status: "ready" as const,
     report,
+    // Server-side, so the server and browser render the same text.
+    scannedMin: Math.max(0, Math.round((Date.now() - Date.parse(report.scannedAt)) / 60000)),
     shop,
     includeNew,
     onClearanceIds,
@@ -84,6 +116,12 @@ export const action = async ({ request }: ActionFunctionArgs) => {
   const { admin, session } = await authenticate.admin(request);
   const form = await request.formData();
   const intent = form.get("intent");
+
+  // P8.2: drop the cached scan; the page reload after this action starts a new one.
+  if (intent === "rescan") {
+    invalidateScans(session.shop);
+    return { rescan: true as const };
+  }
 
   // P5.4: "not dead" feedback. Changes no prices, so no onboarding gate.
   if (intent === "markNotDead" || intent === "undoNotDead") {
@@ -152,9 +190,80 @@ function money(value: number, currency: string) {
 
 type CheckboxLike = HTMLElement & { checked: boolean; value: string };
 
-export default function DeadStockPage() {
-  const { report, shop, includeNew, onClearanceIds, marks, defaultDiscountPct, minMarginPct, planName, lockedLocations } =
-    useLoaderData<typeof loader>();
+type LoaderData = ReturnType<typeof useLoaderData<typeof loader>>;
+type ReadyData = Extract<LoaderData, { status: "ready" }>;
+
+export default function DeadStockRoute() {
+  const data = useLoaderData<typeof loader>();
+  if (data.status === "ready") return <DeadStockPage data={data} />;
+  return <ScanStatus data={data} />;
+}
+
+/** What the running scan is doing, in words. */
+function progressText(p: ScanProgress, windowDays: number) {
+  const n = (x: number) => x.toLocaleString("en-US");
+  const preparing = (what: string) =>
+    `Shopify is preparing your ${what}${p.bulkObjects ? ` (${n(p.bulkObjects)} records so far)` : ""}…`;
+  switch (p.phase) {
+    case "orders":
+      return p.bulk && p.ordersRead === 0
+        ? preparing("orders")
+        : `Reading orders from the last ${windowDays} days: ${n(p.ordersRead)} so far…`;
+    case "variants":
+      return p.bulk && p.variantsRead === 0
+        ? preparing("products")
+        : `Checking variants: ${n(p.variantsRead)}${p.variantsTotal ? ` of about ${n(p.variantsTotal)}` : ""}…`;
+    case "seasonality":
+      return "Checking last year's sales for seasonal items…";
+    case "locations":
+      return "Reading stock per location…";
+    default:
+      return "Starting the scan…";
+  }
+}
+
+/** P8.2: shown while a scan runs in the background (big stores), or when it failed. */
+function ScanStatus({ data }: { data: Exclude<LoaderData, ReadyData> }) {
+  const revalidator = useRevalidator();
+  const scanning = data.status === "scanning";
+
+  // Poll: reload the loader a second after the last reload finished.
+  useEffect(() => {
+    if (!scanning || revalidator.state !== "idle") return;
+    const timer = setTimeout(() => revalidator.revalidate(), 1000);
+    return () => clearTimeout(timer);
+  }, [scanning, revalidator, data]);
+
+  return (
+    <s-page heading="Dead stock">
+      <s-section heading={scanning ? "Scanning your store" : "The scan didn't finish"}>
+        {data.status === "scanning" ? (
+          <s-stack direction="block" gap="base">
+            <s-stack direction="inline" gap="base" alignItems="center">
+              <s-spinner accessibilityLabel="Scanning" size="base" />
+              <s-text>{progressText(data.progress, data.windowDays)}</s-text>
+            </s-stack>
+            <s-text color="subdued">
+              {`Running for ${data.elapsedSec} s. Large stores can take a few minutes; you can leave this page and come back, the scan keeps running.`}
+            </s-text>
+          </s-stack>
+        ) : (
+          <s-banner tone="critical" heading="Scan failed">
+            <s-paragraph>{data.error}</s-paragraph>
+            <s-button slot="secondary-actions" onClick={() => revalidator.revalidate()}>
+              Try again
+            </s-button>
+          </s-banner>
+        )}
+      </s-section>
+    </s-page>
+  );
+}
+
+function DeadStockPage({ data }: { data: ReadyData }) {
+  const { report, shop, includeNew, onClearanceIds, marks, defaultDiscountPct, minMarginPct, planName, lockedLocations, scannedMin } =
+    data;
+  const rescanFetcher = useFetcher<typeof action>();
   const fetcher = useFetcher<typeof action>();
   // Separate fetcher so marking "not dead" doesn't replace the clearance result banner.
   const feedbackFetcher = useFetcher<typeof action>();
@@ -387,6 +496,14 @@ export default function DeadStockPage() {
           <s-stack direction="inline" gap="large">
             <s-text color="subdued">Variants in stock checked: {report.variantsInStock}</s-text>
             <s-text color="subdued">Orders scanned: {report.ordersScanned}</s-text>
+            <s-text color="subdued">{scannedMin < 1 ? "Scanned just now" : `Scanned ${scannedMin} min ago`}</s-text>
+            <s-button
+              variant="tertiary"
+              loading={rescanFetcher.state !== "idle" || undefined}
+              onClick={() => rescanFetcher.submit({ intent: "rescan" }, { method: "POST" })}
+            >
+              Rescan
+            </s-button>
           </s-stack>
           {excludedTotal > 0 && (
             <s-text color="subdued">

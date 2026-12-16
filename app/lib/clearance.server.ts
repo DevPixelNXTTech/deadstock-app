@@ -15,6 +15,7 @@ import prisma from "../db.server";
 import { run, type AdminGraphql } from "./deadStock.server";
 import { getShopSettings } from "./settings.server";
 import { discountedCents, fromCents, skipReasonFor, skipReasonText, toCents, type SkipReason } from "./clearance";
+import { invalidateScans } from "./scanJobs.server";
 
 /** Item statuses that mean "this variant is currently on clearance". */
 export const LIVE_ITEM_STATUSES = ["PENDING", "ACTIVE"];
@@ -139,7 +140,7 @@ function displayTitle(v: VariantNode) {
 	return v.title === "Default Title" ? v.product.title : `${v.product.title} – ${v.title}`;
 }
 
-export async function applyClearance(
+async function applyClearanceImpl(
 	graphql: AdminGraphql,
 	shop: string,
 	variantIds: string[],
@@ -325,7 +326,7 @@ const sameMoney = (a: string | null, b: string | null) =>
  * @param outcome status for restored items: REVERTED (merchant clicked Revert)
  *   or RESTORED_SOLD (auto restore after a sale, P2.2).
  */
-export async function revertClearance(
+async function revertClearanceImpl(
 	graphql: AdminGraphql,
 	shop: string,
 	actionId: string,
@@ -443,4 +444,24 @@ async function refreshActionStatus(actionId: string) {
 		where: { id: actionId, status: { not: status } },
 		data: live === 0 ? { status, revertedAt: new Date() } : { status },
 	});
+}
+
+/**
+ * P8.2: prices changed, so cached Dead stock scans for the shop are out of date.
+ * Cleared after the change (also when it fails part-way, as some prices may have moved).
+ */
+export async function applyClearance(...args: Parameters<typeof applyClearanceImpl>): Promise<ApplyResult> {
+	try {
+		return await applyClearanceImpl(...args);
+	} finally {
+		invalidateScans(args[1]);
+	}
+}
+
+export async function revertClearance(...args: Parameters<typeof revertClearanceImpl>): Promise<RevertResult | null> {
+	try {
+		return await revertClearanceImpl(...args);
+	} finally {
+		invalidateScans(args[1]);
+	}
 }
