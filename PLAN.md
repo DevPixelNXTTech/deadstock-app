@@ -34,8 +34,8 @@ price automatically once an item sells again. We compete on **accuracy** (fewer 
 | 4 | Scheduled scans + weekly digest | ✅ Done |
 | 5 | Smarter detection (differentiator) | ✅ Done, except P5.2 (waits for `read_all_orders` approval) |
 | 6 | Billing & plans | ✅ Done |
-| 7 | Compliance & uninstall cleanup | ⬜ Next |
-| 8 | Large stores (Bulk Operations) | ⬜ |
+| 7 | Compliance & uninstall cleanup | ✅ Done |
+| 8 | Large stores (Bulk Operations) | ⬜ Next |
 | 9 | Deploy to OCI | ⬜ |
 | 10 | Beta & App Store launch | ⬜ |
 
@@ -201,7 +201,8 @@ Each task: **what to build** → **done when** (acceptance test you can do by ha
   *Done 2026-12-16: one route `/webhooks/compliance` (`compliance_topics` in `shopify.app.toml`), handlers in `app/lib/compliance.server.ts`, `ComplianceRequest` log. Tested: 23 unit checks against MySQL; live in localhost mode a forged signature gets 401 and CLI-signed deliveries of all three topics are handled.*
 - [x] **P7.2** `app/uninstalled`: delete sessions; schedule shop data deletion (honour `shop/redact`).
   *Done 2026-12-16: `app/lib/install.server.ts` + `ShopInstall` table. Uninstall deletes sessions, resets the cached plan to Free and sets `purgeAfter` = +7 days; `shop/redact` (P7.1) deletes the data first in the normal case, the daily job deletes it if that never came; reinstall (`afterAuth`) cancels the purge. Tested: 21 unit checks; signed `app/uninstalled` deliveries (twice) in localhost mode. Not tested: a real uninstall/reinstall of the dev store (it would delete its settings and history).*
-- [ ] **P7.3** Privacy policy page and support email.
+- [x] **P7.3** Privacy policy page and support email.
+  *Done 2026-12-16: public `/privacy` page (retention numbers read from `app/lib/support.server.ts`), in-app Help page (support email, "before you uninstall" warning when prices are still on clearance, data deletion summary), `SUPPORT_EMAIL` env var. Checked in the browser (localhost mode). Before listing: real support address, legal entity name, and a review of the policy text (see Open questions).*
 
 ### Phase 8 – Large stores
 - [ ] **P8.1** Replace paged scan with Bulk Operations (`bulkOperationRunQuery`) for orders and variants; poll or use the `bulk_operations/finish` webhook.
@@ -360,10 +361,15 @@ Each task: **what to build** → **done when** (acceptance test you can do by ha
 | 2026-12-16 | Reinstall (`afterAuth` hook) clears the purge date; the purge also skips any shop that has an offline session again | A merchant who comes back within the window keeps settings, history and cash-recovered totals |
 | 2026-12-16 | Uninstall resets the cached plan to Free but keeps `firstPaidAt` | Shopify cancels the app subscription on uninstall; reinstalling must not give a second trial |
 | 2026-12-16 | Prices still lowered at uninstall stay lowered (the token is revoked, we can't change them) | Can't be avoided from the app; to be covered in the listing/FAQ and a "revert before uninstalling" note (P7.3 / P9) |
+| 2026-12-16 | Privacy policy is a public page in the app (`/privacy`), not an external doc; retention numbers come from code constants | One deploy keeps policy and behaviour in step; Shopify needs a public URL for the listing |
+| 2026-12-16 | Support address comes from `SUPPORT_EMAIL` (placeholder in dev, required in production) | Domain depends on the final name (P10.1); no personal address in code |
+| 2026-12-16 | Policy promises database backups are overwritten within 30 days | Needed for a true deletion statement; P9.4 backup rotation must keep to it |
+| 2026-12-16 | Help page warns when variants are still on clearance before uninstall; no reply-time promise yet | Lowered prices stay after uninstall; support capacity is unknown before launch |
 
 ## 8. Open questions
 
 - Final app name (Idlo? Stalo? Clearo?) and domain — dev app currently "clearance - local"
+- Legal entity name/address for the privacy policy, real `SUPPORT_EMAIL`, and a review of the policy text before listing *(P7.3)*
 - Email provider for the digest *(P4.3: any SMTP provider works; pick one before deploy and set up SPF/DKIM for the sending domain)*
 - Should auto-rules be Starter or Growth only?
 - Per-location sales ("dead in Warehouse B, selling in Store A")? Needs fulfillment/POS locations per order; decide after beta feedback (P5.5 shows stock per location only).

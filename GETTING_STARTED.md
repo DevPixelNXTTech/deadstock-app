@@ -89,3 +89,14 @@ EMAIL_FROM="Dead Stock Clearance <reports@yourdomain.com>"
 - It scans up to 2,000 orders and 5,000 variants per page load. Bigger stores should move to
   Bulk Operations.
 - Value is price × quantity (retail value), not cost.
+
+## Support email and privacy policy (P7.3)
+
+- `SUPPORT_EMAIL=support@yourdomain.com` in `.env` on the server. Shown on the Help page and the
+  privacy policy. Development falls back to `support@example.com`; production refuses to start those
+  pages without it.
+- The privacy policy is public at `<SHOPIFY_APP_URL>/privacy` (`app/routes/privacy/route.tsx`). Put
+  that URL in the App Store listing. Its retention numbers come from `app/lib/support.server.ts`;
+  change `LAST_UPDATED` in the route when the text changes.
+- The policy promises database backups are overwritten within 30 days (`DATA_RETENTION.backupDays`);
+  the backup job (P9.4) must keep to that.
