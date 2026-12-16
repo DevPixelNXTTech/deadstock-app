@@ -20,6 +20,11 @@ api_version = "2027-01"
   uri = "/webhooks/app/scopes_update"
   topics = [ "app/scopes_update" ]
 
+  # P6.1: keep the cached plan in sync when a subscription is approved, cancelled or frozen.
+  [[webhooks.subscriptions]]
+  uri = "/webhooks/app/subscriptions_update"
+  topics = [ "app_subscriptions/update" ]
+
   # P2.1: count sales of cleared variants. include_fields keeps customer data
   # (name, email, addresses) out of the payload entirely.
   [[webhooks.subscriptions]]

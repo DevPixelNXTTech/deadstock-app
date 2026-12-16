@@ -192,6 +192,7 @@ Each task: **what to build** → **done when** (acceptance test you can do by ha
 ### Phase 6 – Billing & plans
 - [ ] **P6.1** Plans via Shopify Billing API (`billing.require` / `billing.request`):
   Free (200 variants) · Starter $12 (1,000) · Growth $29 (5,000) · Scale $59 (unlimited). 14-day trial on paid plans.
+  *Code done (2026-12-16): Plans page, subscribe/switch/cancel, plan cache + webhook. Blocked: Shopify refuses billing until the app has **public distribution** (Partner Dashboard → Distribution). Tick after a test charge goes through.*
 - [ ] **P6.2** Feature gates per plan (auto-rules, digest, multi-location on Growth+).
 - [ ] **P6.3** Test with test charges on the dev store; upgrade, downgrade, cancel.
 
@@ -336,6 +337,13 @@ Each task: **what to build** → **done when** (acceptance test you can do by ha
 | 2026-12-15 | Up to 20 locations per variant; more → "totals may be low" note | Covers almost every SMB; the note keeps it honest |
 | 2026-12-15 | Picking a location filters the list and shows units/value there; clearance still changes the one Shopify price, and the page says so | Shopify prices are per variant, not per location |
 | 2026-12-15 | UI testing without a tunnel: `npm run dev -- --config localhost --use-localhost` with a git-ignored `shopify.app.localhost.toml` (no webhook/event subscriptions) | Cloudflare quick tunnels can be down for hours; Shopify rejects localhost webhook URIs. Webhooks don't fire in this mode; plain `npm run dev` restores them |
+| 2026-12-16 | Plans, prices, limits and trial live in `app/lib/plans.ts`; the Billing API config in `shopify.server.ts` is generated from it | One list for the config, the Plans page and the P6.2 gates |
+| 2026-12-16 | Billing API (code-defined plans), not Managed Pricing | As planned; works with test charges from code. Both need public distribution |
+| 2026-12-16 | Test charges when `shop.plan.partnerDevelopment` is true, not by environment; test subscriptions count only on development stores | Dev stores (incl. App Review's) can't pay real charges; a stray test charge can't unlock a real store |
+| 2026-12-16 | One 14-day trial per shop, counted from the first paid subscription (`Subscription.firstPaidAt`, never moves forward); later subscriptions get the remaining days | Cancel-and-resubscribe must not restart the trial |
+| 2026-12-16 | Plan switches apply immediately (`APPLY_IMMEDIATELY`); Shopify prorates. Switching to Free cancels the subscription (prorated) after a confirm dialog | Predictable for merchants; no "pending downgrade" state to track |
+| 2026-12-16 | Shopify is the source of truth; `Subscription` row is a cache refreshed on the Plans page, in actions before acting, by `app_subscriptions/update` and by the daily scan | Gates (P6.2) read the cache without an API call; a missed webhook heals within a day |
+| 2026-12-16 | Plan cards follow the P6.2 line: auto rule, weekly digest and multi-location on Growth+; Starter = more variants. What "variants" counts is decided in P6.2 | Keep P6.1 to billing; enforcement and the limit's meaning together |
 
 ## 8. Open questions
 

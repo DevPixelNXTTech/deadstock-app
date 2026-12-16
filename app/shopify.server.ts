@@ -2,10 +2,32 @@ import "@shopify/shopify-app-react-router/adapters/node";
 import {
   ApiVersion,
   AppDistribution,
+  BillingInterval,
+  BillingReplacementBehavior,
   shopifyApp,
 } from "@shopify/shopify-app-react-router/server";
 import { PrismaSessionStorage } from "@shopify/shopify-app-session-storage-prisma";
 import prisma from "./db.server";
+import { CURRENCY, PAID_PLAN_IDS, PLANS, TRIAL_DAYS } from "./lib/plans";
+
+// P6.1: one recurring plan per paid tier, keyed by its Shopify subscription name.
+// The trial is overridden per request (one trial per shop, see billing.server.ts).
+const billing = Object.fromEntries(
+  PAID_PLAN_IDS.map((id) => [
+    PLANS[id].name,
+    {
+      trialDays: TRIAL_DAYS,
+      replacementBehavior: BillingReplacementBehavior.ApplyImmediately,
+      lineItems: [
+        {
+          amount: PLANS[id].price,
+          currencyCode: CURRENCY,
+          interval: BillingInterval.Every30Days as const,
+        },
+      ],
+    },
+  ]),
+);
 
 const shopify = shopifyApp({
   apiKey: process.env.SHOPIFY_API_KEY,
@@ -16,6 +38,7 @@ const shopify = shopifyApp({
   authPathPrefix: "/auth",
   sessionStorage: new PrismaSessionStorage(prisma),
   distribution: AppDistribution.AppStore,
+  billing,
   future: {
     expiringOfflineAccessTokens: true,
   },

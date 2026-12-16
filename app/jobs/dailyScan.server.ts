@@ -17,6 +17,7 @@ import { unauthenticated } from "../shopify.server";
 import { findDeadStock, type AdminGraphql } from "../lib/deadStock.server";
 import { getSettingsValues } from "../lib/settings.server";
 import { getActiveMarks } from "../lib/feedback.server";
+import { syncPlan } from "../lib/billing.server";
 import { FLAGGED_LEVELS } from "../lib/stockLevels";
 import { numericId, sendWeeklyDigestIfDue, type DigestOutcome } from "../lib/digest.server";
 import type { SendEmail } from "../lib/email.server";
@@ -75,6 +76,10 @@ export async function scanShop(
 	const started = Date.now();
 	try {
 		const graphql = await adminFor(shop);
+		// P6.1: refresh the cached plan daily in case a webhook was missed. Never fails the scan.
+		await syncPlan(graphql, shop).catch((e) =>
+			console.warn(`Plan sync failed for ${shop}:`, e instanceof Error ? e.message : String(e)),
+		);
 		const settings = await getSettingsValues(shop);
 		const report = await findDeadStock(graphql, settings.windowDays, false, {
 			tags: settings.excludedTags,

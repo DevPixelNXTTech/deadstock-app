@@ -157,3 +157,20 @@ model FlagFeedback {
 
   @@index([shop, variantId, undoneAt])
 }
+
+/// Billing (P6.1): the shop's plan as last seen in Shopify. Shopify is the source of truth;
+/// this cache is refreshed on the Plans page, by the app_subscriptions/update webhook and by the daily scan.
+model Subscription {
+  shop             String    @id
+  plan             String    @default("FREE") // PlanId in app/lib/plans.ts
+  /// AppSubscription GID; null on Free.
+  subscriptionId   String?
+  status           String? // ACTIVE, PENDING, CANCELLED …
+  test             Boolean   @default(false)
+  trialEndsAt      DateTime?
+  currentPeriodEnd DateTime?
+  /// First time the shop was seen on a paid plan; one 14-day trial per shop counts from here.
+  firstPaidAt      DateTime?
+  syncedAt         DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+}
