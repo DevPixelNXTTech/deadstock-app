@@ -31,10 +31,10 @@ price automatically once an item sells again. We compete on **accuracy** (fewer 
 | 1 | Clearance action | ✅ Done |
 | 2 | Auto price restore | ✅ Done |
 | 3 | Settings | ✅ Done |
-| 4 | Scheduled scans + weekly digest | ⬜ Next |
-| 5 | Smarter detection (differentiator) | ⬜ |
-| 6 | Billing & plans | ⬜ |
-| 7 | Compliance & uninstall cleanup | ⬜ |
+| 4 | Scheduled scans + weekly digest | ✅ Done |
+| 5 | Smarter detection (differentiator) | ✅ Done, except P5.2 (waits for `read_all_orders` approval) |
+| 6 | Billing & plans | ✅ Done |
+| 7 | Compliance & uninstall cleanup | ⬜ Next |
 | 8 | Large stores (Bulk Operations) | ⬜ |
 | 9 | Deploy to OCI | ⬜ |
 | 10 | Beta & App Store launch | ⬜ |
@@ -193,7 +193,8 @@ Each task: **what to build** → **done when** (acceptance test you can do by ha
 - [x] **P6.1** Plans via Shopify Billing API (`billing.require` / `billing.request`):
   Free (200 variants) · Starter $12 (1,000) · Growth $29 (5,000) · Scale $59 (unlimited). 14-day trial on paid plans.
 - [x] **P6.2** Feature gates per plan (auto-rules, digest, multi-location on Growth+).
-- [ ] **P6.3** Test with test charges on the dev store; upgrade, downgrade, cancel.
+- [x] **P6.3** Test with test charges on the dev store; upgrade, downgrade, cancel.
+  *Tested 2026-12-16 (localhost mode): Free → Starter → Growth (upgrade) → Starter (downgrade) → Free (cancel); trial carry-over (4 days left → 4-day trial); one active subscription at a time; gates lock/unlock with the plan. Not yet seen live: the `app_subscriptions/update` webhook (needs a working tunnel; the Plans page and daily scan sync cover it meanwhile).*
 
 ### Phase 7 – Compliance & uninstall
 - [ ] **P7.1** Mandatory webhooks: `customers/data_request`, `customers/redact`, `shop/redact` (uncomment in `shopify.app.toml`, add handlers).
