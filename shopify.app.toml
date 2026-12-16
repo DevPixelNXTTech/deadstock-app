@@ -25,6 +25,11 @@ api_version = "2027-01"
   uri = "/webhooks/app/subscriptions_update"
   topics = [ "app_subscriptions/update" ]
 
+  # P7.1: mandatory privacy webhooks (required for the App Store).
+  [[webhooks.subscriptions]]
+  uri = "/webhooks/compliance"
+  compliance_topics = [ "customers/data_request", "customers/redact", "shop/redact" ]
+
   # P2.1: count sales of cleared variants. include_fields keeps customer data
   # (name, email, addresses) out of the payload entirely.
   [[webhooks.subscriptions]]

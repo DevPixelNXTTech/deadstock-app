@@ -197,7 +197,8 @@ Each task: **what to build** → **done when** (acceptance test you can do by ha
   *Tested 2026-12-16 (localhost mode): Free → Starter → Growth (upgrade) → Starter (downgrade) → Free (cancel); trial carry-over (4 days left → 4-day trial); one active subscription at a time; gates lock/unlock with the plan. Not yet seen live: the `app_subscriptions/update` webhook (needs a working tunnel; the Plans page and daily scan sync cover it meanwhile).*
 
 ### Phase 7 – Compliance & uninstall
-- [ ] **P7.1** Mandatory webhooks: `customers/data_request`, `customers/redact`, `shop/redact` (uncomment in `shopify.app.toml`, add handlers).
+- [x] **P7.1** Mandatory webhooks: `customers/data_request`, `customers/redact`, `shop/redact` (uncomment in `shopify.app.toml`, add handlers).
+  *Done 2026-12-16: one route `/webhooks/compliance` (`compliance_topics` in `shopify.app.toml`), handlers in `app/lib/compliance.server.ts`, `ComplianceRequest` log. Tested: 23 unit checks against MySQL; live in localhost mode a forged signature gets 401 and CLI-signed deliveries of all three topics are handled.*
 - [ ] **P7.2** `app/uninstalled`: delete sessions; schedule shop data deletion (honour `shop/redact`).
 - [ ] **P7.3** Privacy policy page and support email.
 
@@ -350,6 +351,10 @@ Each task: **what to build** → **done when** (acceptance test you can do by ha
 | 2026-12-16 | Hitting the plan limit is not a "partial scan" (`truncated` stays for the safety caps) | The limited set is the same every day, so streaks for the auto rule stay valid |
 | 2026-12-16 | Gates (`FEATURE_MIN_PLAN` in plans.ts): auto rule, weekly digest, multi-location → Growth+. Enforced where the work runs (rule, digest, location scan read the cached plan); Settings and Dead stock show what's locked with a link to Plans | UI-only gates are easy to bypass; one table to change if pricing changes |
 | 2026-12-16 | Downgrade keeps the merchant's settings: a saved rule is paused (not switched off) and resumes after an upgrade; turning the rule on is refused below Growth | No surprise data loss; nothing runs that the plan doesn't include |
+| 2026-12-16 | One route `/webhooks/compliance` for the three privacy topics, HMAC checked by `authenticate.webhook` (forged → 401) | Shopify allows one URI for all compliance topics; App Review tests the 401 |
+| 2026-12-16 | `customers/redact` replaces the order IDs on `ClearanceSale` with a one-way per-shop hash instead of deleting the rows | We hold no customer details (orders/create uses `include_fields`); the order ID is the only link. Hashing breaks it while keeping cash-recovered totals and the duplicate-sale guard |
+| 2026-12-16 | `customers/data_request` only records how many of our rows matched; nothing is sent to the customer | Nothing we hold identifies the customer beyond what the merchant already has in Shopify |
+| 2026-12-16 | `shop/redact` deletes every row for the shop in all tables in one transaction; `ComplianceRequest` (topic, counts, time; no customer or order IDs) is kept as proof | Required by Shopify; the log shows the request was honoured |
 
 ## 8. Open questions
 

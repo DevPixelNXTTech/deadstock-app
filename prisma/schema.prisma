@@ -174,3 +174,17 @@ model Subscription {
   syncedAt         DateTime  @default(now())
   updatedAt        DateTime  @updatedAt
 }
+
+/// Mandatory privacy webhooks received (P7.1): proof each one was handled. Holds no customer data
+/// (no customer ID, email or order IDs), only what was done. Kept after shop/redact as the record of it.
+model ComplianceRequest {
+  id          String    @id @default(cuid())
+  shop        String
+  topic       String // CUSTOMERS_DATA_REQUEST | CUSTOMERS_REDACT | SHOP_REDACT
+  ordersCount Int       @default(0) // orders named in the request
+  rowsFound   Int       @default(0) // rows of ours that matched (data request / redact) or were deleted (shop redact)
+  receivedAt  DateTime  @default(now())
+  completedAt DateTime?
+
+  @@index([shop, receivedAt])
+}
