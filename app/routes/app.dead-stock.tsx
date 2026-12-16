@@ -5,7 +5,9 @@ import { useAppBridge } from "@shopify/app-bridge-react";
 import { boundary } from "@shopify/shopify-app-react-router/server";
 import { authenticate } from "../shopify.server";
 import prisma from "../db.server";
-import { findDeadStock } from "../lib/deadStock.server";
+import { findDeadStock, getLocationsCount } from "../lib/deadStock.server";
+import { getPlan } from "../lib/billing.server";
+import { PLANS, hasFeature, planNameFor } from "../lib/plans";
 import { LIVE_ITEM_STATUSES, applyClearance } from "../lib/clearance.server";
 import { getSettingsValues, isOnboarded } from "../lib/settings.server";
 import { ALLOWED_WINDOWS } from "../lib/settings";
@@ -48,11 +50,16 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
   const includeNew = url.searchParams.get("includeNew") === "1";
   const shop = session.shop;
   const marks = await getActiveMarks(shop);
+  // P6.2: the plan sets how many in-stock variants are scanned and whether locations are read.
+  const plan = await getPlan(shop);
+  const multiLocation = hasFeature(plan, "MULTI_LOCATION");
   const report = await findDeadStock(admin.graphql, windowDays, includeNew, {
     tags: settings.excludedTags,
     collectionIds: settings.excludedCollections,
     notDeadVariantIds: [...marks.keys()],
-  }, { withLocations: true });
+  }, { withLocations: multiLocation, variantLimit: PLANS[plan].variantLimit });
+  // On lower plans, mention the location view only to shops that have more than one location.
+  const lockedLocations = multiLocation ? 0 : await getLocationsCount(admin.graphql).catch(() => 0);
 
   const live = await prisma.clearanceItem.findMany({
     where: { shop, status: { in: LIVE_ITEM_STATUSES } },
@@ -66,6 +73,8 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
     includeNew,
     onClearanceIds,
     marks: Object.fromEntries(marks),
+    planName: PLANS[plan].name,
+    lockedLocations,
     defaultDiscountPct: settings.defaultDiscountPct,
     minMarginPct: settings.minMarginPct,
   };
@@ -144,7 +153,7 @@ function money(value: number, currency: string) {
 type CheckboxLike = HTMLElement & { checked: boolean; value: string };
 
 export default function DeadStockPage() {
-  const { report, shop, includeNew, onClearanceIds, marks, defaultDiscountPct, minMarginPct } =
+  const { report, shop, includeNew, onClearanceIds, marks, defaultDiscountPct, minMarginPct, planName, lockedLocations } =
     useLoaderData<typeof loader>();
   const fetcher = useFetcher<typeof action>();
   // Separate fetcher so marking "not dead" doesn't replace the clearance result banner.
@@ -389,6 +398,22 @@ export default function DeadStockPage() {
                   .filter(Boolean)
                   .join(", ")}). `}
               <s-link href="/app/settings">Change exclusions</s-link>
+            </s-text>
+          )}
+          {report.variantLimit?.reached && (
+            <s-banner tone="warning" heading={`Only the first ${report.variantLimit.limit.toLocaleString("en-US")} variants were checked`}>
+              {`Your ${planName} plan covers ${report.variantLimit.limit.toLocaleString("en-US")} in-stock variants` +
+                (report.variantLimit.storeTotal != null
+                  ? `; your store has about ${report.variantLimit.storeTotal.toLocaleString("en-US")}${report.variantLimit.storeTotalAtLeast ? "+" : ""}`
+                  : "") +
+                ". The oldest ones are checked first, so newer products may be missing. "}
+              <s-link href="/app/plans">See plans</s-link>
+            </s-banner>
+          )}
+          {lockedLocations > 1 && (
+            <s-text color="subdued">
+              {`Your store has ${lockedLocations} locations. See where dead stock sits at each one on the ${planNameFor("MULTI_LOCATION")} plan. `}
+              <s-link href="/app/plans">See plans</s-link>
             </s-text>
           )}
           {report.truncated && (

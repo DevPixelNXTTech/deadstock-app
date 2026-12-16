@@ -83,3 +83,19 @@ export function trialDaysLeft(firstPaidAt: Date | null, now: Date = new Date()):
 
 export const formatVariantLimit = (limit: number | null) =>
 	limit == null ? "Unlimited variants" : `Up to ${limit.toLocaleString("en-US")} variants`;
+
+/**
+ * Feature gates (P6.2): the cheapest plan that includes each feature.
+ * Checked where the work happens (auto rule, digest, location scan), not only in the UI.
+ */
+export const FEATURE_MIN_PLAN = {
+	AUTO_RULE: "GROWTH",
+	DIGEST: "GROWTH",
+	MULTI_LOCATION: "GROWTH",
+} as const satisfies Record<string, PlanId>;
+export type Feature = keyof typeof FEATURE_MIN_PLAN;
+
+export const hasFeature = (plan: PlanId, feature: Feature) => planRank(plan) >= planRank(FEATURE_MIN_PLAN[feature]);
+
+/** "Growth" — the plan name to show next to a locked feature. */
+export const planNameFor = (feature: Feature) => PLANS[FEATURE_MIN_PLAN[feature]].name;

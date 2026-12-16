@@ -13,6 +13,8 @@ import { sendEmail as defaultSendEmail, type SendEmail } from "./email.server";
 import { getShopSettings } from "./settings.server";
 import { getSalesTotals } from "./stats.server";
 import { CHANGED_STATUSES } from "./clearance";
+import { getPlan } from "./billing.server";
+import { hasFeature, planNameFor } from "./plans";
 
 const HOUR_MS = 60 * 60 * 1000;
 const WEEK_MS = 7 * 24 * HOUR_MS;
@@ -70,6 +72,10 @@ export async function sendWeeklyDigestIfDue({
 	try {
 		const settings = await getShopSettings(shop);
 		if (!settings.digestEnabled) return { status: "skipped", reason: "turned off" };
+		// P6.2: Growth and up.
+		if (!hasFeature(await getPlan(shop), "DIGEST")) {
+			return { status: "skipped", reason: `needs the ${planNameFor("DIGEST")} plan` };
+		}
 		if (!isDigestDue(settings.lastDigestSentAt, now)) return { status: "skipped", reason: "not due" };
 
 		const { shop: info } = await run<{ shop: ShopInfo }>(graphql, SHOP_QUERY, {});

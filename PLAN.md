@@ -192,7 +192,7 @@ Each task: **what to build** → **done when** (acceptance test you can do by ha
 ### Phase 6 – Billing & plans
 - [x] **P6.1** Plans via Shopify Billing API (`billing.require` / `billing.request`):
   Free (200 variants) · Starter $12 (1,000) · Growth $29 (5,000) · Scale $59 (unlimited). 14-day trial on paid plans.
-- [ ] **P6.2** Feature gates per plan (auto-rules, digest, multi-location on Growth+).
+- [x] **P6.2** Feature gates per plan (auto-rules, digest, multi-location on Growth+).
 - [ ] **P6.3** Test with test charges on the dev store; upgrade, downgrade, cancel.
 
 ### Phase 7 – Compliance & uninstall
@@ -345,6 +345,10 @@ Each task: **what to build** → **done when** (acceptance test you can do by ha
 | 2026-12-16 | Plan cards follow the P6.2 line: auto rule, weekly digest and multi-location on Growth+; Starter = more variants. What "variants" counts is decided in P6.2 | Keep P6.1 to billing; enforcement and the limit's meaning together |
 | 2026-12-16 | Dev app "clearance - local" set to **public distribution** (never listed); the App Store app will be a separate production app (P10.1) | Shopify refuses the Billing API, even test charges, without public distribution; `npm run dev` rewrites the dev app's URLs, so it can't double as the live app |
 | 2026-12-16 | On return from Shopify's approval page, read the `charge_id` subscription's status and wait (≤ ~4 s) while PENDING/ACCEPTED; banner by status (active / declined / still confirming / none for a since-cancelled charge) | Shopify activates the charge a moment after redirecting; reading too early showed "not approved" for an approved charge |
+| 2026-12-16 | Plan variant limit = in-stock variants of active products scanned (Free 200 · Starter 1,000 · Growth 5,000 · Scale unlimited); the scan stops at the limit, oldest first (Shopify ID order), and the page says so with Shopify's in-stock count | Matches store size, easy to explain and fair to bill on; a stable "first N" keeps daily scans comparable |
+| 2026-12-16 | Hitting the plan limit is not a "partial scan" (`truncated` stays for the safety caps) | The limited set is the same every day, so streaks for the auto rule stay valid |
+| 2026-12-16 | Gates (`FEATURE_MIN_PLAN` in plans.ts): auto rule, weekly digest, multi-location → Growth+. Enforced where the work runs (rule, digest, location scan read the cached plan); Settings and Dead stock show what's locked with a link to Plans | UI-only gates are easy to bypass; one table to change if pricing changes |
+| 2026-12-16 | Downgrade keeps the merchant's settings: a saved rule is paused (not switched off) and resumes after an upgrade; turning the rule on is refused below Growth | No surprise data loss; nothing runs that the plan doesn't include |
 
 ## 8. Open questions
 

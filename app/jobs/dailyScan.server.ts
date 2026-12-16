@@ -17,7 +17,8 @@ import { unauthenticated } from "../shopify.server";
 import { findDeadStock, type AdminGraphql } from "../lib/deadStock.server";
 import { getSettingsValues } from "../lib/settings.server";
 import { getActiveMarks } from "../lib/feedback.server";
-import { syncPlan } from "../lib/billing.server";
+import { getPlan, syncPlan } from "../lib/billing.server";
+import { PLANS } from "../lib/plans";
 import { FLAGGED_LEVELS } from "../lib/stockLevels";
 import { numericId, sendWeeklyDigestIfDue, type DigestOutcome } from "../lib/digest.server";
 import type { SendEmail } from "../lib/email.server";
@@ -81,11 +82,18 @@ export async function scanShop(
 			console.warn(`Plan sync failed for ${shop}:`, e instanceof Error ? e.message : String(e)),
 		);
 		const settings = await getSettingsValues(shop);
-		const report = await findDeadStock(graphql, settings.windowDays, false, {
-			tags: settings.excludedTags,
-			collectionIds: settings.excludedCollections,
-			notDeadVariantIds: [...(await getActiveMarks(shop)).keys()],
-		});
+		const plan = await getPlan(shop);
+		const report = await findDeadStock(
+			graphql,
+			settings.windowDays,
+			false,
+			{
+				tags: settings.excludedTags,
+				collectionIds: settings.excludedCollections,
+				notDeadVariantIds: [...(await getActiveMarks(shop)).keys()],
+			},
+			{ variantLimit: PLANS[plan].variantLimit },
+		);
 		const scanRun = await prisma.scanRun.create({
 			data: {
 				shop,

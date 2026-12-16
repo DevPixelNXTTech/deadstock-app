@@ -103,11 +103,19 @@ export interface DeadStockReport {
 	locations: LocationSummary[];
 	/** A variant is stocked at more locations than we read, so location numbers are low. */
 	locationsPartial: boolean;
+	/**
+	 * Plan limit (P6.2): in-stock variants scanned. `reached` = the scan stopped at
+	 * `limit`; `storeTotal` = Shopify's count of in-stock variants (all product
+	 * statuses, so approximate), only read when the limit was reached.
+	 */
+	variantLimit: { limit: number; reached: boolean; storeTotal: number | null; storeTotalAtLeast: boolean } | null;
 }
 
 export interface ScanOptions {
 	/** Read stock per location for listed variants (dead stock page only; costs extra requests). */
 	withLocations?: boolean;
+	/** Stop after this many in-stock variants of active products (plan limit, P6.2); null = no limit. */
+	variantLimit?: number | null;
 }
 
 // Keep each request well under Shopify's 1,000-point query cost limit.
@@ -175,6 +183,9 @@ const STOCK_BY_LOCATION_QUERY = `#graphql
 // Needs `read_locations`; without it the names fall back to "Location <id>".
 const LOCATION_NAMES_QUERY = `#graphql
   query LocationNames($ids: [ID!]!) { nodes(ids: $ids) { ... on Location { id name } } }`;
+
+const IN_STOCK_COUNT_QUERY = `#graphql
+  query InStockVariantsCount { productVariantsCount(query: "inventory_quantity:>0") { count precision } }`;
 
 const ACCESS_SCOPES_QUERY = `#graphql
   query AppAccessScopes { currentAppInstallation { accessScopes { handle } } }`;
@@ -378,8 +389,10 @@ export async function findDeadStock(
 	let currencyCode = "USD";
 	let after: string | null = null;
 	let variantsTruncated = false;
+	const limit = options.variantLimit ?? null;
+	let limitReached = false;
 
-	for (let page = 0; page < MAX_VARIANT_PAGES; page++) {
+	scan: for (let page = 0; page < MAX_VARIANT_PAGES; page++) {
 		type Data = {
 			shop: { currencyCode: string };
 			productVariants: {
@@ -401,6 +414,11 @@ export async function findDeadStock(
 		for (const v of data.productVariants.nodes) {
 			const qty = v.inventoryQuantity ?? 0;
 			if (qty <= 0 || v.product.status !== "ACTIVE") continue;
+			// Plan limit: the first `limit` in-stock variants (Shopify's ID order, oldest first).
+			if (limit != null && variantsInStock >= limit) {
+				limitReached = true;
+				break scan;
+			}
 			variantsInStock++;
 
 			const createdAt = new Date(v.product.createdAt);
@@ -493,6 +511,20 @@ export async function findDeadStock(
 		}
 	}
 
+	let storeTotal: number | null = null;
+	let storeTotalAtLeast = false;
+	if (limitReached) {
+		try {
+			type Data = { productVariantsCount: { count: number; precision: string } | null };
+			const data = await run<Data>(graphql, IN_STOCK_COUNT_QUERY, {});
+			storeTotal = data.productVariantsCount?.count ?? null;
+			storeTotalAtLeast = data.productVariantsCount?.precision === "AT_LEAST";
+		} catch (e) {
+			// Only for the "about N variants" text; never fail the scan over it.
+			console.warn("In-stock variant count failed:", e instanceof Error ? e.message : String(e));
+		}
+	}
+
 	// Multi-location view (P5.5): only for the listed variants, never for healthy ones.
 	let locations: LocationSummary[] = [];
 	let locationsPartial = false;
@@ -528,5 +560,12 @@ export async function findDeadStock(
 		seasonality,
 		locations,
 		locationsPartial,
+		variantLimit: limit == null ? null : { limit, reached: limitReached, storeTotal, storeTotalAtLeast },
 	};
+}
+
+/** Number of active locations (for the "multi-location view on Growth" hint). */
+export async function getLocationsCount(graphql: AdminGraphql) {
+	const data = await run<{ locationsCount: { count: number } | null }>(graphql, LOCATIONS_COUNT_QUERY, {});
+	return data.locationsCount?.count ?? 0;
 }

@@ -21,6 +21,8 @@ import { skipReasonFor, toCents } from "./clearance";
 import type { AdminGraphql, DeadStockReport } from "./deadStock.server";
 import { numericId } from "./digest.server";
 import { getShopSettings } from "./settings.server";
+import { getPlan } from "./billing.server";
+import { hasFeature, planNameFor } from "./plans";
 
 const HOUR_MS = 60 * 60 * 1000;
 const DAY_MS = 24 * HOUR_MS;
@@ -91,6 +93,10 @@ export async function runAutoRule({
 	try {
 		const s = await getShopSettings(shop);
 		if (!s.autoRuleEnabled || !s.autoRuleApprovedAt) return { status: "off" };
+		// P6.2: Growth and up. The saved rule is kept, so it resumes after an upgrade.
+		if (!hasFeature(await getPlan(shop), "AUTO_RULE")) {
+			return { status: "skipped", reason: `needs the ${planNameFor("AUTO_RULE")} plan` };
+		}
 		if (!s.onboardingDone) return { status: "skipped", reason: "onboarding not finished" };
 		if (report.truncated) return { status: "skipped", reason: "partial scan" };
 

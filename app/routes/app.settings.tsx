@@ -31,6 +31,8 @@ import {
   saveShopSettings,
   type CollectionRef,
 } from "../lib/settings.server";
+import { getPlan } from "../lib/billing.server";
+import { hasFeature, planNameFor } from "../lib/plans";
 
 export const loader = async ({ request }: LoaderFunctionArgs) => {
   const { admin, session } = await authenticate.admin(request);
@@ -43,7 +45,14 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
     autoRuleDaysDead: saved.autoRuleDaysDead,
     autoRuleApprovedAt: saved.autoRuleApprovedAt?.toISOString() ?? null,
   };
-  return { settings, collections, rule };
+  const plan = await getPlan(session.shop);
+  const access = {
+    autoRule: hasFeature(plan, "AUTO_RULE"),
+    digest: hasFeature(plan, "DIGEST"),
+    autoRulePlan: planNameFor("AUTO_RULE"),
+    digestPlan: planNameFor("DIGEST"),
+  };
+  return { settings, collections, rule, access };
 };
 
 export const action = async ({ request }: ActionFunctionArgs) => {
@@ -53,8 +62,14 @@ export const action = async ({ request }: ActionFunctionArgs) => {
   const result = validateSettings(form);
   // The rule is checked against what is saved: turning it on or changing it needs "I approve".
   const rule = validateAutoRule(form, saved);
-  if (result.errors || rule.errors) {
-    const errors: FormErrors = { ...(result.errors ?? {}), ...(rule.errors ?? {}) };
+  // P6.2: the rule can't be turned on below Growth. One already on (before a downgrade) stays saved, paused.
+  const turningOn = form.get("autoRuleEnabled") != null && !saved.autoRuleEnabled;
+  const planError: AutoRuleErrors | null =
+    turningOn && !hasFeature(await getPlan(session.shop), "AUTO_RULE")
+      ? { autoRuleEnabled: `Automatic clearance is part of the ${planNameFor("AUTO_RULE")} plan.` }
+      : null;
+  if (result.errors || rule.errors || planError) {
+    const errors: FormErrors = { ...(result.errors ?? {}), ...(rule.errors ?? {}), ...(planError ?? {}) };
     return { ok: false as const, errors };
   }
   await saveShopSettings(session.shop, result.values);
@@ -78,7 +93,7 @@ function readRule(form: HTMLFormElement | null, fallback: AutoRuleValues): AutoR
 }
 
 export default function Settings() {
-  const { settings, collections: savedCollections, rule: savedRule } = useLoaderData<typeof loader>();
+  const { settings, collections: savedCollections, rule: savedRule, access } = useLoaderData<typeof loader>();
   const fetcher = useFetcher<typeof action>();
   const shopify = useAppBridge();
   const formRef = useRef<HTMLFormElement>(null);
@@ -253,11 +268,21 @@ export default function Settings() {
 
         <s-section heading="Automatic clearance">
           <s-stack direction="block" gap="base">
+            {!access.autoRule && (
+              <s-banner tone="info" heading={`Part of the ${access.autoRulePlan} plan`}>
+                {savedRule.autoRuleEnabled
+                  ? "Your rule is saved but paused: it runs again once you're on a plan that includes it. "
+                  : "Upgrade to let the daily scan mark down long-dead stock for you. "}
+                <s-link href="/app/plans">See plans</s-link>
+              </s-banner>
+            )}
             <s-checkbox
               label="Mark down dead stock automatically"
               name="autoRuleEnabled"
               defaultChecked={savedRule.autoRuleEnabled || undefined}
               checked={savedRule.autoRuleEnabled || undefined}
+              disabled={(!access.autoRule && !savedRule.autoRuleEnabled) || undefined}
+              error={errors.autoRuleEnabled}
               details="Runs with the daily scan. Same safeguards as a manual clearance: never below cost or your minimum margin, variants without a cost are skipped, prices go back when items sell, and every run can be reverted in Clearance history. Variants you reverted or repriced yourself are left alone."
             />
             <s-number-field
@@ -299,6 +324,12 @@ export default function Settings() {
 
         <s-section heading="Weekly email">
           <s-stack direction="block" gap="base">
+            {!access.digest && (
+              <s-banner tone="info" heading={`Part of the ${access.digestPlan} plan`}>
+                Your settings are kept; the weekly email starts once you&apos;re on a plan that includes it.{" "}
+                <s-link href="/app/plans">See plans</s-link>
+              </s-banner>
+            )}
             <s-checkbox
               label="Send a weekly summary"
               name="digestEnabled"
