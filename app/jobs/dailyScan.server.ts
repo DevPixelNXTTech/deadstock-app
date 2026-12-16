@@ -95,8 +95,13 @@ export async function scanShop(
 				collectionIds: settings.excludedCollections,
 				notDeadVariantIds: [...(await getActiveMarks(shop)).keys()],
 			},
-			{ variantLimit: PLANS[plan].variantLimit },
+			// P8.1: Bulk Operations where the paged caps would cut the scan short.
+			{ variantLimit: PLANS[plan].variantLimit, mode: "auto" },
 		);
+		const { sources } = report;
+		if (sources.orders === "bulk" || sources.variants === "bulk" || sources.bulkFallback) {
+			console.log(`[daily-scan] ${shop}: orders ${sources.orders}, variants ${sources.variants}${sources.bulkFallback ? ` (bulk failed: ${sources.bulkFallback})` : ""}`);
+		}
 		const scanRun = await prisma.scanRun.create({
 			data: {
 				shop,

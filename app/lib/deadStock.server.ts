@@ -21,10 +21,16 @@
  * Note: with the `read_orders` scope Shopify only returns the last 60 days
  * of orders. Longer windows (90/120 days) need the `read_all_orders`
  * scope, which Shopify must approve for your app.
+ *
+ * Data sources (P8.1): orders and variants are read page by page (fast for
+ * small stores, capped at 2,000 orders / 5,000 variants), or with a Bulk
+ * Operation (no cap, takes longer). mode "auto" (daily scan) picks bulk only
+ * for the part that would hit its cap, and falls back to pages if bulk fails.
  */
 
 import { classify, FLAGGED_LEVELS, lastYearSeason, STOCK_LEVELS, type StockLevel } from "./stockLevels";
 import { summarizeByLocation, type LocationStock, type LocationSummary } from "./locations";
+import { BulkError, runBulkQuery, type BulkOptions } from "./bulk.server";
 
 export type AdminGraphql = (
 	query: string,
@@ -109,13 +115,25 @@ export interface DeadStockReport {
 	 * statuses, so approximate), only read when the limit was reached.
 	 */
 	variantLimit: { limit: number; reached: boolean; storeTotal: number | null; storeTotalAtLeast: boolean } | null;
+	/** How orders and variants were read (P8.1); `bulkFallback` = why bulk was given up for pages. */
+	sources: { orders: DataSource; variants: DataSource; bulkFallback: string | null };
 }
+
+export type DataSource = "paged" | "bulk";
+export type ScanMode = "paged" | "auto" | "bulk";
 
 export interface ScanOptions {
 	/** Read stock per location for listed variants (dead stock page only; costs extra requests). */
 	withLocations?: boolean;
 	/** Stop after this many in-stock variants of active products (plan limit, P6.2); null = no limit. */
 	variantLimit?: number | null;
+	/**
+	 * P8.1: "paged" (default, page loads), "auto" (daily scan: bulk only where
+	 * the paged caps would be hit) or "bulk" (always). Bulk failures fall back to paged.
+	 */
+	mode?: ScanMode;
+	/** Bulk polling/download settings (tests). */
+	bulk?: BulkOptions;
 }
 
 // Keep each request well under Shopify's 1,000-point query cost limit.
@@ -123,7 +141,7 @@ const ORDERS_PAGE_SIZE = 20;
 const LINE_ITEMS_PER_ORDER = 40;
 const VARIANTS_PAGE_SIZE = 100;
 // Safety caps so one page load can't run forever on a big store.
-// For large stores, move to Bulk Operations (bulkOperationRunQuery).
+// Above these, the daily scan uses Bulk Operations (mode "auto", P8.1).
 const MAX_ORDER_PAGES = 100; // 2,000 orders
 const MAX_VARIANT_PAGES = 50; // 5,000 variants
 const COLLECTION_PRODUCTS_PAGE_SIZE = 250; // ~250 cost points per page
@@ -184,6 +202,29 @@ const STOCK_BY_LOCATION_QUERY = `#graphql
 const LOCATION_NAMES_QUERY = `#graphql
   query LocationNames($ids: [ID!]!) { nodes(ids: $ids) { ... on Location { id name } } }`;
 
+const ORDERS_COUNT_QUERY = `#graphql
+  query DeadStockOrdersCount($query: String!) { ordersCount(query: $query) { count precision } }`;
+
+const SHOP_CURRENCY_QUERY = `#graphql
+  query ShopCurrency { shop { currencyCode } }`;
+
+// Bulk versions of ORDERS_QUERY / VARIANTS_QUERY (no paging, no caps; connections need edges { node }).
+const bulkOrdersQuery = (search: string) => `{
+  orders(query: ${JSON.stringify(search)}) {
+    edges { node { id lineItems { edges { node { quantity variant { id } } } } } }
+  }
+}`;
+
+const BULK_VARIANTS_QUERY = `{
+  productVariants(query: "inventory_quantity:>0") {
+    edges { node {
+      id title sku price inventoryQuantity
+      inventoryItem { unitCost { amount } }
+      product { id title status createdAt tags }
+    } }
+  }
+}`;
+
 const IN_STOCK_COUNT_QUERY = `#graphql
   query InStockVariantsCount { productVariantsCount(query: "inventory_quantity:>0") { count precision } }`;
 
@@ -238,8 +279,60 @@ async function hasAllOrdersAccess(graphql: AdminGraphql) {
 	return (data.currentAppInstallation?.accessScopes ?? []).some((s) => s.handle === "read_all_orders");
 }
 
+type UnitsSold = { sold: Map<string, number>; ordersScanned: number; truncated: boolean; source: DataSource; fallback: string | null };
+
+/** Bulk-or-paged decision and fallback shared by orders and variants. */
+async function withBulk<T>(
+	useBulk: boolean,
+	bulk: () => Promise<T>,
+	paged: () => Promise<T>,
+	what: string,
+): Promise<{ value: T; source: DataSource; fallback: string | null }> {
+	if (useBulk) {
+		try {
+			return { value: await bulk(), source: "bulk", fallback: null };
+		} catch (e) {
+			if (!(e instanceof BulkError)) throw e;
+			console.warn(`Bulk ${what} failed (${e.code}), reading pages instead: ${e.message}`);
+			return { value: await paged(), source: "paged", fallback: e.code };
+		}
+	}
+	return { value: await paged(), source: "paged", fallback: null };
+}
+
 /** Units sold per variant in the orders matching `search` (Shopify order search syntax). */
-async function getUnitsSold(graphql: AdminGraphql, search: string) {
+async function getUnitsSold(graphql: AdminGraphql, search: string, mode: ScanMode = "paged", bulk: BulkOptions = {}): Promise<UnitsSold> {
+	let useBulk = mode === "bulk";
+	if (mode === "auto") {
+		type Data = { ordersCount: { count: number; precision: string } | null };
+		const data = await run<Data>(graphql, ORDERS_COUNT_QUERY, { query: search });
+		const c = data.ordersCount;
+		useBulk = !!c && (c.count > MAX_ORDER_PAGES * ORDERS_PAGE_SIZE || c.precision === "AT_LEAST");
+	}
+	const r = await withBulk(useBulk, () => getUnitsSoldBulk(graphql, search, bulk), () => getUnitsSoldPaged(graphql, search), "orders");
+	return { ...r.value, source: r.source, fallback: r.fallback };
+}
+
+async function getUnitsSoldBulk(graphql: AdminGraphql, search: string, bulk: BulkOptions) {
+	const sold = new Map<string, number>();
+	let ordersScanned = 0;
+	await runBulkQuery(
+		graphql,
+		bulkOrdersQuery(search),
+		(line) => {
+			if (!line.__parentId) {
+				ordersScanned++; // an order
+				return;
+			}
+			const variantId = (line.variant as { id?: string } | null)?.id;
+			if (variantId) sold.set(variantId, (sold.get(variantId) ?? 0) + (Number(line.quantity) || 0));
+		},
+		bulk,
+	);
+	return { sold, ordersScanned, truncated: false };
+}
+
+async function getUnitsSoldPaged(graphql: AdminGraphql, search: string) {
 	const sold = new Map<string, number>();
 	let after: string | null = null;
 	let ordersScanned = 0;
@@ -357,6 +450,40 @@ async function getProductIdsInCollections(graphql: AdminGraphql, collectionIds: 
 	return { productIds, truncated };
 }
 
+type VariantNode = {
+	id: string;
+	title: string;
+	sku: string | null;
+	price: string;
+	inventoryQuantity: number | null;
+	inventoryItem: { unitCost: { amount: string } | null } | null;
+	product: { id: string; title: string; status: string; createdAt: string; tags: string[] };
+};
+
+/** Paged reads stop here (MAX_VARIANT_PAGES × VARIANTS_PAGE_SIZE). */
+const PAGED_VARIANT_CAP = MAX_VARIANT_PAGES * VARIANTS_PAGE_SIZE;
+
+/** Compare Shopify GIDs by their numeric ID (string compare would put 10 before 9). */
+export function compareGid(a: string, b: string) {
+	const na = a.slice(a.lastIndexOf("/") + 1);
+	const nb = b.slice(b.lastIndexOf("/") + 1);
+	return na.length - nb.length || (na < nb ? -1 : na > nb ? 1 : 0);
+}
+
+/** Shopify's count of in-stock variants (all product statuses). Null if the count fails. */
+async function countInStock(graphql: AdminGraphql) {
+	try {
+		type Data = { productVariantsCount: { count: number; precision: string } | null };
+		const data = await run<Data>(graphql, IN_STOCK_COUNT_QUERY, {});
+		const c = data.productVariantsCount;
+		return c ? { count: c.count, atLeast: c.precision === "AT_LEAST" } : null;
+	} catch (e) {
+		// Used for the "about N variants" text and the bulk decision; never fail the scan over it.
+		console.warn("In-stock variant count failed:", e instanceof Error ? e.message : String(e));
+		return null;
+	}
+}
+
 export async function findDeadStock(
 	graphql: AdminGraphql,
 	windowDays: number,
@@ -368,10 +495,10 @@ export async function findDeadStock(
 	const sinceIso = since.toISOString();
 
 	const now = Date.now();
-	const { sold, ordersScanned, truncated: ordersTruncated } = await getUnitsSold(
-		graphql,
-		`created_at:>='${sinceIso}' AND -status:cancelled`,
-	);
+	const mode = options.mode ?? "paged";
+	const orders = await getUnitsSold(graphql, `created_at:>='${sinceIso}' AND -status:cancelled`, mode, options.bulk);
+	const { sold, ordersScanned, truncated: ordersTruncated } = orders;
+	let bulkFallback = orders.fallback;
 	const { productIds: excludedProducts, truncated: collectionsTruncated } = await getProductIdsInCollections(
 		graphql,
 		exclusions.collectionIds,
@@ -392,92 +519,104 @@ export async function findDeadStock(
 	const limit = options.variantLimit ?? null;
 	let limitReached = false;
 
-	scan: for (let page = 0; page < MAX_VARIANT_PAGES; page++) {
-		type Data = {
-			shop: { currencyCode: string };
-			productVariants: {
-				pageInfo: { hasNextPage: boolean; endCursor: string | null };
-				nodes: {
-					id: string;
-					title: string;
-					sku: string | null;
-					price: string;
-					inventoryQuantity: number | null;
-					inventoryItem: { unitCost: { amount: string } | null } | null;
-					product: { id: string; title: string; status: string; createdAt: string; tags: string[] };
-				}[];
-			};
-		};
-		const data: Data = await run<Data>(graphql, VARIANTS_QUERY, { first: VARIANTS_PAGE_SIZE, after });
-		currencyCode = data.shop.currencyCode;
+	/** Classify one variant. Returns false when the plan limit is reached (stop reading). */
+	const consider = (v: VariantNode): boolean => {
+		const qty = v.inventoryQuantity ?? 0;
+		if (qty <= 0 || v.product.status !== "ACTIVE") return true;
+		// Plan limit: the first `limit` in-stock variants (Shopify's ID order, oldest first).
+		if (limit != null && variantsInStock >= limit) {
+			limitReached = true;
+			return false;
+		}
+		variantsInStock++;
 
-		for (const v of data.productVariants.nodes) {
-			const qty = v.inventoryQuantity ?? 0;
-			if (qty <= 0 || v.product.status !== "ACTIVE") continue;
-			// Plan limit: the first `limit` in-stock variants (Shopify's ID order, oldest first).
-			if (limit != null && variantsInStock >= limit) {
-				limitReached = true;
-				break scan;
-			}
-			variantsInStock++;
+		const createdAt = new Date(v.product.createdAt);
+		const tooNew = !includeNewProducts && createdAt > since;
+		if (tooNew) return true;
 
-			const createdAt = new Date(v.product.createdAt);
-			const tooNew = !includeNewProducts && createdAt > since;
-			if (tooNew) continue;
+		// A product younger than the window is judged on the days it has existed.
+		const ageDays = (now - createdAt.getTime()) / DAY_MS;
+		const daysObserved = Math.max(1, Math.min(windowDays, ageDays));
+		const unitsSold = sold.get(v.id) ?? 0;
+		const health = classify(unitsSold, qty, daysObserved);
 
-			// A product younger than the window is judged on the days it has existed.
-			const ageDays = (now - createdAt.getTime()) / DAY_MS;
-			const daysObserved = Math.max(1, Math.min(windowDays, ageDays));
-			const unitsSold = sold.get(v.id) ?? 0;
-			const health = classify(unitsSold, qty, daysObserved);
-
-			// Exclusions apply to every level; the counts shown are "dead, but excluded".
-			const isDead = health.level === "DEAD";
-			if (v.product.tags.some((t) => excludedTags.has(t.toLowerCase()))) {
-				if (isDead) excluded.byTag++;
-				continue;
-			}
-			if (excludedProducts.has(v.product.id)) {
-				if (isDead) excluded.byCollection++;
-				continue;
-			}
-
-			const price = Number(v.price);
-			const tiedUpValue = Math.round(price * qty * 100) / 100;
-			const marked = notDead.has(v.id) && flagged.has(health.level);
-			if (marked) {
-				markedNotDead.count++;
-				markedNotDead.value += tiedUpValue;
-			} else {
-				levels[health.level].count++;
-				levels[health.level].value += tiedUpValue;
-				if (!flagged.has(health.level)) continue;
-			}
-
-			const cost = v.inventoryItem?.unitCost?.amount;
-			flaggedVariants.push({
-				variantId: v.id,
-				productId: v.product.id,
-				productTitle: v.product.title,
-				variantTitle: v.title,
-				sku: v.sku,
-				price,
-				unitCost: cost == null ? null : Number(cost),
-				quantity: qty,
-				tiedUpValue,
-				productCreatedAt: v.product.createdAt,
-				unitsSold,
-				...health,
-				lastSeasonUnits: 0,
-				markedNotDead: marked,
-				byLocation: [],
-			});
+		// Exclusions apply to every level; the counts shown are "dead, but excluded".
+		const isDead = health.level === "DEAD";
+		if (v.product.tags.some((t) => excludedTags.has(t.toLowerCase()))) {
+			if (isDead) excluded.byTag++;
+			return true;
+		}
+		if (excludedProducts.has(v.product.id)) {
+			if (isDead) excluded.byCollection++;
+			return true;
 		}
 
-		if (!data.productVariants.pageInfo.hasNextPage) break;
-		after = data.productVariants.pageInfo.endCursor;
-		if (page === MAX_VARIANT_PAGES - 1) variantsTruncated = true;
+		const price = Number(v.price);
+		const tiedUpValue = Math.round(price * qty * 100) / 100;
+		const marked = notDead.has(v.id) && flagged.has(health.level);
+		if (marked) {
+			markedNotDead.count++;
+			markedNotDead.value += tiedUpValue;
+		} else {
+			levels[health.level].count++;
+			levels[health.level].value += tiedUpValue;
+			if (!flagged.has(health.level)) return true;
+		}
+
+		const cost = v.inventoryItem?.unitCost?.amount;
+		flaggedVariants.push({
+			variantId: v.id,
+			productId: v.product.id,
+			productTitle: v.product.title,
+			variantTitle: v.title,
+			sku: v.sku,
+			price,
+			unitCost: cost == null ? null : Number(cost),
+			quantity: qty,
+			tiedUpValue,
+			productCreatedAt: v.product.createdAt,
+			unitsSold,
+			...health,
+			lastSeasonUnits: 0,
+			markedNotDead: marked,
+			byLocation: [],
+		});
+		return true;
+	};
+
+	const readPaged = async () => {
+		for (let page = 0; page < MAX_VARIANT_PAGES; page++) {
+			type Data = {
+				shop: { currencyCode: string };
+				productVariants: { pageInfo: { hasNextPage: boolean; endCursor: string | null }; nodes: VariantNode[] };
+			};
+			const data: Data = await run<Data>(graphql, VARIANTS_QUERY, { first: VARIANTS_PAGE_SIZE, after });
+			currencyCode = data.shop.currencyCode;
+			for (const v of data.productVariants.nodes) if (!consider(v)) return;
+			if (!data.productVariants.pageInfo.hasNextPage) return;
+			after = data.productVariants.pageInfo.endCursor;
+			if (page === MAX_VARIANT_PAGES - 1) variantsTruncated = true;
+		}
+	};
+
+	const readBulk = async () => {
+		const nodes: VariantNode[] = [];
+		await runBulkQuery(graphql, BULK_VARIANTS_QUERY, (line) => nodes.push(line as unknown as VariantNode), options.bulk);
+		currencyCode = (await run<{ shop: { currencyCode: string } }>(graphql, SHOP_CURRENCY_QUERY, {})).shop.currencyCode;
+		// Same order as the paged read (ID order), so the plan limit picks the same variants.
+		nodes.sort((a, b) => compareGid(a.id, b.id));
+		for (const v of nodes) if (!consider(v)) return;
+	};
+
+	// Bulk for variants only when pages would stop at the cap before the plan limit does.
+	let inStockCount: { count: number; atLeast: boolean } | null = null;
+	let useBulkVariants = mode === "bulk";
+	if (mode === "auto" && (limit == null || limit > PAGED_VARIANT_CAP)) {
+		inStockCount = await countInStock(graphql);
+		useBulkVariants = !!inStockCount && (inStockCount.count > PAGED_VARIANT_CAP || inStockCount.atLeast);
 	}
+	const variantsRead = await withBulk(useBulkVariants, readBulk, readPaged, "variants");
+	bulkFallback ??= variantsRead.fallback;
 
 	// Seasonality guard: dead now, but sold in last year's season → SEASONAL.
 	const season = lastYearSeason(new Date(now));
@@ -495,7 +634,10 @@ export async function findDeadStock(
 			const lastSeason = await getUnitsSold(
 				graphql,
 				`created_at:>='${seasonality.from}' AND created_at:<='${seasonality.to}' AND -status:cancelled`,
+				mode,
+				options.bulk,
 			);
+			bulkFallback ??= lastSeason.fallback;
 			seasonality.ordersScanned = lastSeason.ordersScanned;
 			seasonTruncated = lastSeason.truncated;
 			for (const v of dead) {
@@ -514,15 +656,9 @@ export async function findDeadStock(
 	let storeTotal: number | null = null;
 	let storeTotalAtLeast = false;
 	if (limitReached) {
-		try {
-			type Data = { productVariantsCount: { count: number; precision: string } | null };
-			const data = await run<Data>(graphql, IN_STOCK_COUNT_QUERY, {});
-			storeTotal = data.productVariantsCount?.count ?? null;
-			storeTotalAtLeast = data.productVariantsCount?.precision === "AT_LEAST";
-		} catch (e) {
-			// Only for the "about N variants" text; never fail the scan over it.
-			console.warn("In-stock variant count failed:", e instanceof Error ? e.message : String(e));
-		}
+		const c = inStockCount ?? (await countInStock(graphql));
+		storeTotal = c?.count ?? null;
+		storeTotalAtLeast = c?.atLeast ?? false;
 	}
 
 	// Multi-location view (P5.5): only for the listed variants, never for healthy ones.
@@ -561,6 +697,7 @@ export async function findDeadStock(
 		locations,
 		locationsPartial,
 		variantLimit: limit == null ? null : { limit, reached: limitReached, storeTotal, storeTotalAtLeast },
+		sources: { orders: orders.source, variants: variantsRead.source, bulkFallback },
 	};
 }
 
