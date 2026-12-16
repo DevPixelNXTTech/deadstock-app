@@ -23,6 +23,7 @@ import { FLAGGED_LEVELS } from "../lib/stockLevels";
 import { numericId, sendWeeklyDigestIfDue, type DigestOutcome } from "../lib/digest.server";
 import type { SendEmail } from "../lib/email.server";
 import { runAutoRule, type AutoRuleOutcome } from "../lib/autoRule.server";
+import { purgeUninstalledShops } from "../lib/install.server";
 import type { applyClearance } from "../lib/clearance.server";
 
 export interface ShopScanResult {
@@ -45,6 +46,8 @@ export interface DailyScanResult {
 	startedAt: string;
 	finishedAt: string;
 	shops: ShopScanResult[];
+	/** P7.2: uninstalled shops whose data was deleted this run (shop/redact never came). */
+	purged: string[];
 }
 
 /** Shops with an offline session (installed) that finished onboarding. */
@@ -164,9 +167,15 @@ export function runDailyScan(adminFor: AdminForShop = offlineAdmin, send?: SendE
 			if (r.autoRule && r.autoRule.status !== "off") console.log(`[daily-scan] ${shop}: auto rule ${describeAutoRule(r.autoRule)}`);
 			if (r.digest) console.log(`[daily-scan] ${shop}: digest ${describeDigest(r.digest)}`);
 		}
+		// P7.2: fallback deletion for uninstalled shops. Never fails the run.
+		const purged = await purgeUninstalledShops().catch((e) => {
+			console.error("[daily-scan] purge failed:", e instanceof Error ? e.message : String(e));
+			return [] as string[];
+		});
+		if (purged.length) console.log(`[daily-scan] purged data of ${purged.length} uninstalled shop(s): ${purged.join(", ")}`);
 		const finishedAt = new Date().toISOString();
 		console.log(`[daily-scan] finished: ${results.filter((r) => r.ok).length}/${results.length} ok`);
-		return { startedAt, finishedAt, shops: results };
+		return { startedAt, finishedAt, shops: results, purged };
 	})().finally(() => {
 		running = null;
 	});

@@ -9,6 +9,7 @@ import {
 import { PrismaSessionStorage } from "@shopify/shopify-app-session-storage-prisma";
 import prisma from "./db.server";
 import { CURRENCY, PAID_PLAN_IDS, PLANS, TRIAL_DAYS } from "./lib/plans";
+import { markInstalled } from "./lib/install.server";
 
 // P6.1: one recurring plan per paid tier, keyed by its Shopify subscription name.
 // The trial is overridden per request (one trial per shop, see billing.server.ts).
@@ -39,6 +40,12 @@ const shopify = shopifyApp({
   sessionStorage: new PrismaSessionStorage(prisma),
   distribution: AppDistribution.AppStore,
   billing,
+  hooks: {
+    // P7.2: (re)installed: record it and cancel any pending data purge.
+    afterAuth: async ({ session }) => {
+      await markInstalled(session.shop);
+    },
+  },
   future: {
     expiringOfflineAccessTokens: true,
   },

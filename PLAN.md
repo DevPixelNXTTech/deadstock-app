@@ -199,7 +199,8 @@ Each task: **what to build** → **done when** (acceptance test you can do by ha
 ### Phase 7 – Compliance & uninstall
 - [x] **P7.1** Mandatory webhooks: `customers/data_request`, `customers/redact`, `shop/redact` (uncomment in `shopify.app.toml`, add handlers).
   *Done 2026-12-16: one route `/webhooks/compliance` (`compliance_topics` in `shopify.app.toml`), handlers in `app/lib/compliance.server.ts`, `ComplianceRequest` log. Tested: 23 unit checks against MySQL; live in localhost mode a forged signature gets 401 and CLI-signed deliveries of all three topics are handled.*
-- [ ] **P7.2** `app/uninstalled`: delete sessions; schedule shop data deletion (honour `shop/redact`).
+- [x] **P7.2** `app/uninstalled`: delete sessions; schedule shop data deletion (honour `shop/redact`).
+  *Done 2026-12-16: `app/lib/install.server.ts` + `ShopInstall` table. Uninstall deletes sessions, resets the cached plan to Free and sets `purgeAfter` = +7 days; `shop/redact` (P7.1) deletes the data first in the normal case, the daily job deletes it if that never came; reinstall (`afterAuth`) cancels the purge. Tested: 21 unit checks; signed `app/uninstalled` deliveries (twice) in localhost mode. Not tested: a real uninstall/reinstall of the dev store (it would delete its settings and history).*
 - [ ] **P7.3** Privacy policy page and support email.
 
 ### Phase 8 – Large stores
@@ -355,6 +356,10 @@ Each task: **what to build** → **done when** (acceptance test you can do by ha
 | 2026-12-16 | `customers/redact` replaces the order IDs on `ClearanceSale` with a one-way per-shop hash instead of deleting the rows | We hold no customer details (orders/create uses `include_fields`); the order ID is the only link. Hashing breaks it while keeping cash-recovered totals and the duplicate-sale guard |
 | 2026-12-16 | `customers/data_request` only records how many of our rows matched; nothing is sent to the customer | Nothing we hold identifies the customer beyond what the merchant already has in Shopify |
 | 2026-12-16 | `shop/redact` deletes every row for the shop in all tables in one transaction; `ComplianceRequest` (topic, counts, time; no customer or order IDs) is kept as proof | Required by Shopify; the log shows the request was honoured |
+| 2026-12-16 | On uninstall keep the shop data until `shop/redact`; delete it ourselves 7 days after uninstall if `shop/redact` never arrives (`ShopInstall.purgeAfter`, daily job, logged as `UNINSTALL_PURGE`) | Shopify asks apps to delete on `shop/redact` (48 h later, skipped if the shop reinstalls); the fallback covers a missed webhook |
+| 2026-12-16 | Reinstall (`afterAuth` hook) clears the purge date; the purge also skips any shop that has an offline session again | A merchant who comes back within the window keeps settings, history and cash-recovered totals |
+| 2026-12-16 | Uninstall resets the cached plan to Free but keeps `firstPaidAt` | Shopify cancels the app subscription on uninstall; reinstalling must not give a second trial |
+| 2026-12-16 | Prices still lowered at uninstall stay lowered (the token is revoked, we can't change them) | Can't be avoided from the app; to be covered in the listing/FAQ and a "revert before uninstalling" note (P7.3 / P9) |
 
 ## 8. Open questions
 

@@ -14,7 +14,8 @@
 import { createHash } from "node:crypto";
 import prisma from "../db.server";
 
-export type ComplianceTopic = "CUSTOMERS_DATA_REQUEST" | "CUSTOMERS_REDACT" | "SHOP_REDACT";
+/** Shopify topics, plus UNINSTALL_PURGE: our own fallback deletion when shop/redact never came (P7.2). */
+export type ComplianceTopic = "CUSTOMERS_DATA_REQUEST" | "CUSTOMERS_REDACT" | "SHOP_REDACT" | "UNINSTALL_PURGE";
 
 const REDACTED_PREFIX = "redacted:";
 
@@ -75,7 +76,7 @@ export async function handleCustomerRedact(shop: string, orderIds: string[]) {
  * we hold for the shop. The ComplianceRequest log is kept as the record that
  * the deletion happened.
  */
-export async function deleteShopData(shop: string) {
+export async function deleteShopData(shop: string, topic: "SHOP_REDACT" | "UNINSTALL_PURGE" = "SHOP_REDACT") {
 	const counts = await prisma.$transaction([
 		prisma.clearanceSale.deleteMany({ where: { shop } }),
 		prisma.clearanceItem.deleteMany({ where: { shop } }),
@@ -85,8 +86,9 @@ export async function deleteShopData(shop: string) {
 		prisma.shopSettings.deleteMany({ where: { shop } }),
 		prisma.subscription.deleteMany({ where: { shop } }),
 		prisma.session.deleteMany({ where: { shop } }),
+		prisma.shopInstall.deleteMany({ where: { shop } }),
 	]);
 	const rowsFound = counts.reduce((sum, c) => sum + c.count, 0);
-	await log(shop, "SHOP_REDACT", 0, rowsFound);
+	await log(shop, topic, 0, rowsFound);
 	return { rowsFound };
 }

@@ -188,3 +188,15 @@ model ComplianceRequest {
 
   @@index([shop, receivedAt])
 }
+
+/// Install / uninstall dates per shop (P7.2). An uninstalled shop's data is deleted by shop/redact
+/// (Shopify sends it 48 hours after uninstall) or, if that never arrives, by the daily job after purgeAfter.
+model ShopInstall {
+  shop          String    @id
+  installedAt   DateTime  @default(now())
+  uninstalledAt DateTime?
+  purgeAfter    DateTime?
+  updatedAt     DateTime  @updatedAt
+
+  @@index([purgeAfter])
+}
