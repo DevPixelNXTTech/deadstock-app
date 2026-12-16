@@ -205,7 +205,8 @@ Each task: **what to build** → **done when** (acceptance test you can do by ha
   *Done 2026-12-16: public `/privacy` page (retention numbers read from `app/lib/support.server.ts`), in-app Help page (support email, "before you uninstall" warning when prices are still on clearance, data deletion summary), `SUPPORT_EMAIL` env var. Checked in the browser (localhost mode). Before listing: real support address, legal entity name, and a review of the policy text (see Open questions).*
 
 ### Phase 8 – Large stores
-- [ ] **P8.1** Replace paged scan with Bulk Operations (`bulkOperationRunQuery`) for orders and variants; poll or use the `bulk_operations/finish` webhook.
+- [x] **P8.1** Replace paged scan with Bulk Operations (`bulkOperationRunQuery`) for orders and variants; poll or use the `bulk_operations/finish` webhook.
+  *Done 2026-12-16: `app/lib/bulk.server.ts` (start, poll `bulkOperation(id)`, stream JSONL); `findDeadStock` reads paged or bulk with one classification; daily scan uses mode "auto". Tested: 20 checks on a fake store (bulk = paged report, auto choices, fallback, failure/timeout); live on the dev store: bulk denied → fell back to pages with the same result; after enabling bulk queries (IP allowlist), bulk and paged gave the same report (bulk 8.4 s vs paged 1.8 s on 20 variants).*
 - [ ] **P8.2** Background scan with progress indicator instead of scanning on page load.
 - [ ] **P8.3** Test with 10,000+ variants (generate test data).
 
@@ -213,7 +214,7 @@ Each task: **what to build** → **done when** (acceptance test you can do by ha
 - [ ] **P9.1** VM: Node LTS, PM2, Nginx, Certbot (Let's Encrypt), MariaDB/MySQL bound to localhost.
 - [ ] **P9.2** Open ports 80/443 in **both** the OCI security list and the VM firewall.
 - [ ] **P9.3** Production env vars; `npm run build` + `npm run setup` (prisma migrate deploy); PM2 startup on reboot.
-- [ ] **P9.4** `shopify app deploy` with the production URL; daily DB backup (mysqldump + copy off the server).
+- [ ] **P9.4** `shopify app deploy` with the production URL; enable bulk queries for the production app with the server's IP allowlisted (P8.1); daily DB backup (mysqldump + copy off the server).
 - [ ] **P9.5** Uptime check and error logging.
 
 ### Phase 10 – Beta & launch
@@ -365,6 +366,11 @@ Each task: **what to build** → **done when** (acceptance test you can do by ha
 | 2026-12-16 | Support address comes from `SUPPORT_EMAIL` (placeholder in dev, required in production) | Domain depends on the final name (P10.1); no personal address in code |
 | 2026-12-16 | Policy promises database backups are overwritten within 30 days | Needed for a true deletion statement; P9.4 backup rotation must keep to it |
 | 2026-12-16 | Help page warns when variants are still on clearance before uninstall; no reply-time promise yet | Lowered prices stay after uninstall; support capacity is unknown before launch |
+| 2026-12-16 | Bulk Operations only where pages would hit their caps (mode "auto" in the daily scan: > 2,000 orders or > 5,000 in-stock variants with no lower plan limit); page loads stay paged until P8.2 | Bulk has a fixed delay of several seconds (8 s vs 2 s on the dev store); small stores stay fast |
+| 2026-12-16 | Poll `bulkOperation(id)` (quick checks, then slower; 30 min timeout then cancel) instead of the `bulk_operations/finish` webhook | The scan runs in a background job that waits anyway; Shopify says webhook delivery isn't guaranteed, so polling would be needed regardless |
+| 2026-12-16 | Any bulk failure falls back to paged reads (capped, marked truncated) and is logged with the reason | Shopify withdraws bulk access after 60 days without use, and it needs an IP allowlist; a scan must never fail because of that |
+| 2026-12-16 | Bulk variants are sorted by numeric ID before classifying | Same order as paged reads, so the plan limit picks the same variants |
+| 2026-12-16 | Bulk queries need an IP allowlist in the Dev Dashboard. Dev app: the developer's current home IP (update it if it changes); production app: the OCI server's fixed IP (P9) | Shopify requires it to enable bulk queries |
 
 ## 8. Open questions
 

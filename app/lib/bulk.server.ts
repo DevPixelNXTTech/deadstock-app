@@ -8,9 +8,10 @@
  * it's done, instead of looping `->paginate()` yourself.
  *
  * Requirements (see PLAN.md decision log):
- * - "Bulk queries" must be enabled for the app in the Dev Dashboard; Shopify
- *   turns it off again after 31 days without a bulk query, so callers must be
- *   ready to fall back to paged requests (BulkError).
+ * - "Bulk queries" must be enabled for the app in the Dev Dashboard, which
+ *   needs an IP allowlist (the server's fixed IP). Shopify turns it off again
+ *   after 60 days without a bulk query, so callers must be ready to fall back
+ *   to paged requests (BulkError).
  * - Only from the backend (not Direct API access from the browser).
  */
 
