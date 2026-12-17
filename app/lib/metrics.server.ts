@@ -32,6 +32,27 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 /** P10.4 business-case targets. */
 export const TARGETS = { conversionPct: 12, monthlyChurnPct: 5, falseFlagPct: 10 } as const;
 
+/**
+ * P10.4: how much data a criterion needs before the report calls it met or missed.
+ * Below these, a percentage from a handful of shops is noise, so the answer is "too little data".
+ */
+export const MIN_DATA = {
+	/** Installs in cohorts old enough to have decided (see MATURE_COHORT_DAYS). */
+	conversionInstalls: 20,
+	/** Complete months with a paying-at-start snapshot, and paying shop-months summed over them. */
+	churnMonths: 2,
+	churnShopMonths: 10,
+	/** Shops with a scan, and items detection put on the list (latest scan per shop). */
+	falseFlagShops: 5,
+	falseFlagItems: 200,
+} as const;
+
+/**
+ * A cohort counts for conversion once its install month ended this many days ago:
+ * 90-day beta + 14-day trial + some slack. Earlier, its shops simply haven't been asked to pay yet.
+ */
+export const MATURE_COHORT_DAYS = 120;
+
 export type CounterKey =
 	| "installs"
 	| "reinstalls"
@@ -216,6 +237,81 @@ export interface MetricsReport {
 	};
 	months: MonthMetrics[];
 	perShop: ShopMetrics[];
+	verdict: Verdict;
+}
+
+export type CriterionStatus = "met" | "missed" | "too little data";
+
+export interface Criterion {
+	name: string;
+	target: string;
+	value: number | null;
+	status: CriterionStatus;
+	/** What the number is based on, or what is still missing. */
+	basis: string;
+}
+
+export interface Verdict {
+	/** GO: every criterion met. NO-GO: one missed with enough data. WAIT: otherwise. A suggestion — the decision is ours. */
+	suggestion: "GO" | "NO-GO" | "WAIT";
+	criteria: Criterion[];
+}
+
+/** First day of the month after `month` ("2027-01" → 2027-02-01 UTC). */
+const monthEnd = (month: string) => {
+	const [y, m] = month.split("-").map(Number);
+	return new Date(Date.UTC(y, m, 1));
+};
+
+/** P10.4: apply the business-case targets to the report, with minimum-data rules. */
+export function assessGoNoGo(months: MonthMetrics[], falseFlag: { flagged: number; marked: number; shopsWithScan: number }, now: Date = new Date()): Verdict {
+	const thisMonth = monthKey(now);
+
+	// Conversion: pooled over mature cohorts (install month ended ≥ MATURE_COHORT_DAYS ago).
+	const mature = months.filter((m) => now.getTime() - monthEnd(m.month).getTime() >= MATURE_COHORT_DAYS * DAY_MS);
+	const installs = mature.reduce((n, m) => n + m.installs, 0);
+	const converted = mature.reduce((n, m) => n + m.converted, 0);
+	const conv = pct(converted, installs);
+	const conversion: Criterion = {
+		name: "Install → paid conversion",
+		target: `≥ ${TARGETS.conversionPct}%`,
+		value: conv,
+		status: installs < MIN_DATA.conversionInstalls ? "too little data" : conv! >= TARGETS.conversionPct ? "met" : "missed",
+		basis:
+			installs < MIN_DATA.conversionInstalls
+				? `${installs} of ${MIN_DATA.conversionInstalls} installs in cohorts ≥ ${MATURE_COHORT_DAYS} days old`
+				: `${converted} of ${installs} installs in cohorts ≥ ${MATURE_COHORT_DAYS} days old`,
+	};
+
+	// Churn: pooled over complete months that have a paying-at-start snapshot.
+	const complete = months.filter((m) => m.month < thisMonth && m.paidAtStart !== null && m.paidAtStart > 0);
+	const shopMonths = complete.reduce((n, m) => n + m.paidAtStart!, 0);
+	const lost = complete.reduce((n, m) => n + m.paidLost, 0);
+	const churnPct = pct(lost, shopMonths);
+	const enoughChurn = complete.length >= MIN_DATA.churnMonths && shopMonths >= MIN_DATA.churnShopMonths;
+	const churn: Criterion = {
+		name: "Monthly churn (paying shops)",
+		target: `≤ ${TARGETS.monthlyChurnPct}%`,
+		value: churnPct,
+		status: !enoughChurn ? "too little data" : churnPct! <= TARGETS.monthlyChurnPct ? "met" : "missed",
+		basis: `${lost} lost of ${shopMonths} paying shop-months over ${complete.length} complete month(s)` +
+			(enoughChurn ? "" : ` (needs ≥ ${MIN_DATA.churnMonths} months and ≥ ${MIN_DATA.churnShopMonths} shop-months)`),
+	};
+
+	const ff = pct(falseFlag.marked, falseFlag.flagged);
+	const enoughFf = falseFlag.shopsWithScan >= MIN_DATA.falseFlagShops && falseFlag.flagged >= MIN_DATA.falseFlagItems;
+	const falseFlags: Criterion = {
+		name: "False flags",
+		target: `≤ ${TARGETS.falseFlagPct}%`,
+		value: ff,
+		status: !enoughFf ? "too little data" : ff! <= TARGETS.falseFlagPct ? "met" : "missed",
+		basis: `${falseFlag.marked} of ${falseFlag.flagged} flagged items, ${falseFlag.shopsWithScan} shops` +
+			(enoughFf ? "" : ` (needs ≥ ${MIN_DATA.falseFlagShops} shops and ≥ ${MIN_DATA.falseFlagItems} items)`),
+	};
+
+	const criteria = [conversion, churn, falseFlags];
+	const suggestion = criteria.some((c) => c.status === "missed") ? "NO-GO" : criteria.every((c) => c.status === "met") ? "GO" : "WAIT";
+	return { suggestion, criteria };
 }
 
 const pct = (part: number, whole: number) => (whole > 0 ? Math.round((part / whole) * 1000) / 10 : null);
@@ -337,6 +433,7 @@ export async function buildMetricsReport(now: Date = new Date(), monthsBack = 12
 		},
 		months,
 		perShop,
+		verdict: assessGoNoGo(months, { flagged, marked, shopsWithScan: scanned.length }, now),
 	};
 }
 
@@ -347,6 +444,15 @@ export function formatMetricsReport(r: MetricsReport): string {
 		v === null ? "" : (higherIsBetter ? v >= target : v <= target) ? "  ok" : "  BELOW TARGET";
 	const lines: string[] = [];
 	lines.push(`Metrics ${r.generatedAt.slice(0, 16).replace("T", " ")} UTC (dev stores excluded)`, "");
+
+	lines.push(`GO / NO-GO (P10.4): ${r.verdict.suggestion} — a suggestion from the numbers; see docs/GO-NO-GO.md`);
+	lines.push(
+		...table([
+			["criterion", "target", "now", "status", "based on"],
+			...r.verdict.criteria.map((c) => [c.name, c.target, show(c.value), c.status, c.basis]),
+		]),
+		"",
+	);
 
 	const l = r.live;
 	lines.push(
