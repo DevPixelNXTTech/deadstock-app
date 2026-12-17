@@ -11,6 +11,10 @@ Files used here:
 |---|---|
 | `deploy/provision.sh` | One-time server setup (P9.1), safe to re-run |
 | `deploy/open-ports.sh` | Opens 80/443 in the VM firewall (P9.2), safe to re-run |
+| `deploy/setup-app.sh` | First deploy, PM2 start on reboot, daily cron (P9.3), safe to re-run |
+| `deploy/deploy.sh` | Every deploy/update: env check, `npm ci`, build, migrate, restart, health wait |
+| `deploy/check-env.mjs` | Checks `.env` without printing values |
+| `deploy/cron-daily-scan.sh` | Called by cron; starts the daily scan |
 | `deploy/nginx/deadstock.conf` | Nginx site template (proxy to 127.0.0.1:3000, `/internal/` blocked) |
 | `ecosystem.config.cjs` | PM2 process file: one process, fork mode |
 | `deploy/env.production.example` | List of production env vars |
@@ -64,9 +68,47 @@ Traffic has to pass two firewalls; opening only one is the classic OCI mistake (
    Then `curl -I https://app.example.com/` should answer over HTTPS (still 502 until P9.3).
 
 ## P9.3 — Deploy the code and start it
-_To be written in P9.3: clone into `/srv/deadstock` as `deadstock`, `.env` from
-`deploy/env.production.example`, `npm ci`, `npm run build`, `npm run setup`,
-`pm2 start ecosystem.config.cjs`, `pm2 save`, `pm2 startup`, the daily-scan cron line (see GETTING_STARTED.md)._
+**1. Read access to the private repo** (once). As the app user, make a key and add it to GitHub as a
+read-only *deploy key* (repo → Settings → Deploy keys; leave "Allow write access" off):
+```bash
+sudo -u deadstock -H ssh-keygen -t ed25519 -N "" -f /home/deadstock/.ssh/id_ed25519 -C "deadstock@server"
+sudo -u deadstock -H cat /home/deadstock/.ssh/id_ed25519.pub     # paste this into GitHub
+sudo -u deadstock -H ssh -T git@github.com                         # answer "yes" once; "successfully authenticated"
+sudo -u deadstock -H git clone git@github.com:<you>/deadstock-app.git /srv/deadstock
+```
+
+**2. `.env`** — `sudo -u deadstock -H cp /srv/deadstock/deploy/env.production.example /srv/deadstock/.env`,
+then fill it in (`sudo -u deadstock -H nano /srv/deadstock/.env`):
+- `DATABASE_URL`: from `sudo cat /root/deadstock-db.txt`
+- `SHOPIFY_*`: the **production** app's key/secret (P9.4 creates it); `SHOPIFY_APP_URL=https://<domain>`
+- `CRON_SECRET`: `openssl rand -hex 32`
+- `SMTP_URL`, `EMAIL_FROM`, `SUPPORT_EMAIL`: real values (production refuses to send without them)
+
+Check it without printing values: `cd /srv/deadstock && sudo -u deadstock node deploy/check-env.mjs`.
+
+**3. First deploy + start on reboot + daily cron:** `sudo bash /srv/deadstock/deploy/setup-app.sh`.
+It runs `deploy.sh` (below), registers PM2 with systemd (`pm2-deadstock`) and installs the cron line
+`15 5 * * * /bin/bash /srv/deadstock/deploy/cron-daily-scan.sh` (05:15 UTC). The cron script reads `CRON_SECRET`
+from `.env`, so the secret is not in the crontab; its log is `/var/log/deadstock-cron.log`.
+
+**Every later update:**
+```bash
+sudo -u deadstock -H bash -c 'cd /srv/deadstock && bash deploy/deploy.sh'            # latest main
+sudo -u deadstock -H bash -c 'cd /srv/deadstock && bash deploy/deploy.sh <tag|sha>'  # a specific version
+```
+`deploy.sh`: check `.env` → fetch and check out (refuses if tracked files were edited on the server) →
+`npm ci` → build → `prisma migrate deploy` → restart PM2 → wait until `/healthz` answers 200.
+The app is down for about two seconds during the restart; scans in progress restart on the next page load.
+Migrations run *before* the restart, so keep them backward compatible (add first, remove in a later release).
+
+**Checks**
+```bash
+curl -s http://127.0.0.1:3000/healthz             # ok  (503 = database unreachable)
+sudo -u deadstock pm2 status                       # deadstock: online, fork, 1 instance
+sudo -u deadstock pm2 logs deadstock --lines 50    # app log ([daily-scan], [healthz] lines)
+sudo -u deadstock bash /srv/deadstock/deploy/cron-daily-scan.sh   # daily-scan HTTP 202 (starts a real scan)
+sudo reboot   # then healthz and pm2 status again: the app must come back by itself
+```
 
 ## P9.4 / P9.5
 _To be written: `shopify app deploy` with the production URL, bulk-query IP allowlist, backups, uptime check._

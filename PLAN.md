@@ -218,6 +218,7 @@ Each task: **what to build** → **done when** (acceptance test you can do by ha
 - [ ] **P9.2** Open ports 80/443 in **both** the OCI security list and the VM firewall.
   *Prepared 2026-12-17 (not run yet — needs the VM): `deploy/open-ports.sh` (iptables ACCEPT for 80/443 inserted above the image's REJECT rule, saved with netfilter-persistent; stops if ufw is active), DEPLOY.md steps for the security list, the check (timeout vs 502) and Certbot. Tick after both firewalls are open and HTTPS answers.*
 - [ ] **P9.3** Production env vars; `npm run build` + `npm run setup` (prisma migrate deploy); PM2 startup on reboot.
+  *Prepared 2026-12-17 (not run yet — needs the VM): `deploy/deploy.sh` (env check → checkout → npm ci → build → migrate deploy → PM2 restart → wait for `/healthz`), `deploy/setup-app.sh` (first deploy, `pm2 startup` systemd, cron), `deploy/cron-daily-scan.sh` (secret read from .env), `deploy/check-env.mjs`, new public `/healthz` route (DB `SELECT 1`). Tested locally: full deploy.sh run in a throwaway clone with a throwaway DB and a stand-in pm2 (12 migrations applied, rerun "no pending", healthy after 1 s, listens on 127.0.0.1 only); refuses edited tracked files; check-env catches 10 kinds of bad values; cron script handles 202/409/401/app down; /healthz 200 and 503. Tick after setup-app.sh runs on the VM and the app survives a reboot.*
 - [ ] **P9.4** `shopify app deploy` with the production URL; enable bulk queries for the production app with the server's IP allowlisted (P8.1); daily DB backup (mysqldump + copy off the server).
 - [ ] **P9.5** Uptime check and error logging.
 
@@ -387,6 +388,11 @@ Each task: **what to build** → **done when** (acceptance test you can do by ha
 | 2026-12-17 | Node listens on 127.0.0.1:3000 (`HOST`), only Nginx is public; env loaded with `node --env-file=.env` in PM2 | No direct access to the app port; no dotenv package needed |
 | 2026-12-17 | `package-lock.json` is committed (removed from the template's .gitignore) | `npm ci` on the server installs exactly the tested versions |
 | 2026-12-17 | Only 22, 80 and 443 open to the internet; app port 3000 and DB 3306 stay closed in both firewalls | Nginx is the only public entry; the DB is reached through an SSH tunnel |
+| 2026-12-17 | Deploys build on the server from git (`deploy.sh`), checked out detached at a ref; no CI/CD or Docker yet | One small server; a rollback is `deploy.sh <previous sha>` while migrations stay backward compatible |
+| 2026-12-17 | Accept ~2 s downtime per deploy (one fork-mode process restarts); no zero-downtime reload | A second process isn't allowed (in-memory scan jobs, P8.2); Shopify retries webhooks that fail |
+| 2026-12-17 | Server reads the repo with a read-only GitHub deploy key for the app user | No personal token on the server; access limited to this repo, read only |
+| 2026-12-17 | Cron reads `CRON_SECRET` from `.env` via `deploy/cron-daily-scan.sh`, not written in the crontab | One place for the secret; `crontab -l` doesn't reveal it |
+| 2026-12-17 | Public `GET /healthz` (200 "ok" / 503 when the DB is down) | Deploy script waits on it; the P9.5 uptime monitor will use it |
 
 ## 8. Open questions
 
