@@ -1,0 +1,11 @@
+# P9.5 — installed to /etc/logrotate.d/deadstock by setup-app.sh.
+# Cron (daily scan) and backup logs; the app's own log is rotated by pm2-logrotate.
+/var/log/deadstock-cron.log /var/log/deadstock-backup.log {
+    weekly
+    rotate 8
+    compress
+    delaycompress
+    missingok
+    notifempty
+    copytruncate
+}

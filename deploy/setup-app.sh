@@ -29,6 +29,18 @@ systemctl enable "pm2-${APP_USER}" >/dev/null
 sudo -u "$APP_USER" -H pm2 save
 systemctl is-enabled "pm2-${APP_USER}"
 
+step "Log rotation (P9.5)"
+# PM2's own logs: rotate at 10 MB, keep 14 compressed files.
+if ! sudo -u "$APP_USER" -H pm2 describe pm2-logrotate >/dev/null 2>&1; then
+	sudo -u "$APP_USER" -H pm2 install pm2-logrotate
+fi
+sudo -u "$APP_USER" -H pm2 set pm2-logrotate:max_size 10M >/dev/null
+sudo -u "$APP_USER" -H pm2 set pm2-logrotate:retain 14 >/dev/null
+sudo -u "$APP_USER" -H pm2 set pm2-logrotate:compress true >/dev/null
+# Cron and backup logs in /var/log.
+install -m 644 "$APP_DIR/deploy/logrotate/deadstock" /etc/logrotate.d/deadstock
+logrotate --debug /etc/logrotate.d/deadstock >/dev/null 2>&1 && echo "logrotate config ok"
+
 step "Daily scan cron for ${APP_USER}"
 # No chmod here: a mode change would count as an edited file and deploy.sh would refuse.
 current="$(crontab -u "$APP_USER" -l 2>/dev/null || true)"

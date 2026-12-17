@@ -1,6 +1,7 @@
 import type { ActionFunctionArgs } from "react-router";
 import { authenticate } from "../shopify.server";
 import { recordOrderSales, restoreSoldItems, type OrderPayload } from "../lib/sales.server";
+import { reportError } from "../lib/alerts.server";
 
 /**
  * orders/create:
@@ -33,10 +34,14 @@ export const action = async ({ request }: ActionFunctionArgs) => {
           `Auto restore for ${shop}: ${r.restored.length} restored, ${r.released.length} released, ${r.failed.length} failed` +
             [...r.failed].map((f) => ` [${f.title}: ${f.reason}]`).join(""),
         );
+        // P9.5: a price that should be back up and isn't costs the merchant money: tell the developer.
+        if (r.failed.length) {
+          reportError("auto-restore", `${r.failed.length} variant(s) not restored: ${r.failed.map((f) => f.reason).join("; ")}`, { shop });
+        }
       } catch (error) {
         // Return 200 anyway: items stay ACTIVE, so the next sale, a replay of
         // this order, or a manual revert restores them.
-        console.error(`Auto restore failed for ${shop}:`, error);
+        reportError("auto-restore", error, { shop });
       }
     }
   }

@@ -12,6 +12,12 @@ set -euo pipefail
 CONF="${BACKUP_CONF:-/etc/deadstock-backup.conf}"
 # shellcheck source=/dev/null
 [[ -f "$CONF" ]] && . "$CONF"
+# P9.5: optional dead man's switch (e.g. healthchecks.io): PING_URL on success, PING_URL/fail on failure.
+# If no ping arrives at all (cron or the VM is down), the monitoring service alerts.
+PING_URL="${PING_URL:-}"
+ping() { [[ -n "$PING_URL" ]] && curl -fsS -m 10 --retry 3 -o /dev/null "${PING_URL%/}$1" || true; }
+trap 'status=$?; [[ $status -ne 0 ]] && ping /fail' EXIT
+
 : "${AGE_RECIPIENT:?set AGE_RECIPIENT (age public key, age1...) in $CONF}"
 : "${BUCKET:?set BUCKET (Object Storage bucket name) in $CONF}"
 DB_NAME="${DB_NAME:-deadstock}"
@@ -28,7 +34,7 @@ stamp="$(date -u +%Y%m%d-%H%M%S)"
 name="${DB_NAME}-${stamp}.sql.gz.age"
 file="${BACKUP_DIR}/${name}"
 partial="${file}.partial"
-trap 'rm -f "$partial"' EXIT
+trap 'status=$?; rm -f "$partial"; [[ $status -ne 0 ]] && ping /fail' EXIT
 
 # --single-transaction: InnoDB snapshot without locking the app. pipefail makes a failed dump fail the run.
 # No --databases: the dump has no CREATE DATABASE/USE, so it restores into any database name.
@@ -43,3 +49,4 @@ size="$(du -h "$file" | cut -f1)"
 find "$BACKUP_DIR" -name "${DB_NAME}-*.sql.gz.age" -type f -mtime "+${KEEP_DAYS}" -delete
 
 echo "$(date -u +%FT%TZ) backup ok: ${name} (${size}) uploaded to ${BUCKET}/daily/"
+ping ""

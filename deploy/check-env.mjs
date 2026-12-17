@@ -30,6 +30,9 @@ need("SCOPES", (v) => v === tomlScopes, `must equal shopify.app.toml scopes ("${
 need("CRON_SECRET", (v) => v.length >= 32, "at least 32 characters (openssl rand -hex 32)");
 need("SMTP_URL", (v) => /^smtps?:\/\//.test(v), "smtp:// or smtps:// URL");
 need("EMAIL_FROM", (v) => /<[^@\s]+@[^>\s]+>|^[^@\s]+@\S+$/.test(v), "an address, e.g. Name <reports@domain>");
+need("ALERT_EMAIL", (v) => /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(v), "the developer's address for error emails (P9.5)");
+if (env.HEARTBEAT_DAILY_SCAN_URL && !/^https:\/\//.test(env.HEARTBEAT_DAILY_SCAN_URL)) problems.push("HEARTBEAT_DAILY_SCAN_URL: https URL");
+if (!env.HEARTBEAT_DAILY_SCAN_URL) warnings.push("HEARTBEAT_DAILY_SCAN_URL is empty: nobody notices if the daily scan stops running");
 need("SUPPORT_EMAIL", (v) => /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(v) && !v.endsWith("@example.com"), "a real address");
 
 if (/example\.(com|test)/.test(env.SHOPIFY_APP_URL ?? "")) problems.push("SHOPIFY_APP_URL still uses an example domain");

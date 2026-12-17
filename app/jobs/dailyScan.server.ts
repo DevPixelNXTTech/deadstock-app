@@ -24,6 +24,7 @@ import { numericId, sendWeeklyDigestIfDue, type DigestOutcome } from "../lib/dig
 import type { SendEmail } from "../lib/email.server";
 import { runAutoRule, type AutoRuleOutcome } from "../lib/autoRule.server";
 import { purgeUninstalledShops } from "../lib/install.server";
+import { pingHeartbeat, reportError } from "../lib/alerts.server";
 import type { applyClearance } from "../lib/clearance.server";
 
 export interface ShopScanResult {
@@ -171,15 +172,24 @@ export function runDailyScan(adminFor: AdminForShop = offlineAdmin, send?: SendE
 			);
 			if (r.autoRule && r.autoRule.status !== "off") console.log(`[daily-scan] ${shop}: auto rule ${describeAutoRule(r.autoRule)}`);
 			if (r.digest) console.log(`[daily-scan] ${shop}: digest ${describeDigest(r.digest)}`);
+			// P9.5: failures also go to the developer (throttled), not only to the log.
+			if (!r.ok) reportError("daily-scan", r.error, { shop });
+			if (r.ok && r.autoRule?.status === "failed") reportError("auto-rule", r.autoRule.error, { shop });
+			if (r.ok && r.digest?.status === "failed") reportError("weekly-digest", r.digest.error, { shop });
 		}
 		// P7.2: fallback deletion for uninstalled shops. Never fails the run.
+		let purgeFailed = false;
 		const purged = await purgeUninstalledShops().catch((e) => {
-			console.error("[daily-scan] purge failed:", e instanceof Error ? e.message : String(e));
+			purgeFailed = true;
+			reportError("uninstall-purge", e);
 			return [] as string[];
 		});
 		if (purged.length) console.log(`[daily-scan] purged data of ${purged.length} uninstalled shop(s): ${purged.join(", ")}`);
 		const finishedAt = new Date().toISOString();
-		console.log(`[daily-scan] finished: ${results.filter((r) => r.ok).length}/${results.length} ok`);
+		const okCount = results.filter((r) => r.ok).length;
+		console.log(`[daily-scan] finished: ${okCount}/${results.length} ok`);
+		// P9.5: "it ran" signal for an external monitor; a missing ping means cron or the app is down.
+		await pingHeartbeat(process.env.HEARTBEAT_DAILY_SCAN_URL, okCount === results.length && !purgeFailed);
 		return { startedAt, finishedAt, shops: results, purged };
 	})().finally(() => {
 		running = null;

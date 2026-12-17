@@ -18,6 +18,7 @@ Files used here:
 | `deploy/make-production-toml.mjs` | Builds `shopify.app.production.toml` from `shopify.app.toml` (P9.4) |
 | `deploy/backup-db.sh` | Daily encrypted DB backup to Object Storage (P9.4) |
 | `deploy/setup-backups.sh` | One-time: age, OCI CLI, backup config, root cron (P9.4) |
+| `deploy/logrotate/deadstock` | Rotation for the cron and backup logs (P9.5) |
 | `deploy/nginx/deadstock.conf` | Nginx site template (proxy to 127.0.0.1:3000, `/internal/` blocked) |
 | `ecosystem.config.cjs` | PM2 process file: one process, fork mode |
 | `deploy/env.production.example` | List of production env vars |
@@ -177,5 +178,51 @@ The dump has no `CREATE DATABASE`, so it loads into any database name. Windows l
 decrypt it on your PC first (the key must not go on the server) or pipe it through ssh, load it into an
 empty `deadstock` database, run `deploy.sh` (applies any newer migrations), then `pm2 start`.
 
-## P9.5
-_To be written: uptime check on `/healthz`, error logging, PM2 log rotation._
+## P9.5 — Uptime, errors and logs
+
+Three independent signals, so one failure can't hide another:
+
+| Signal | Catches | Set up |
+|---|---|---|
+| Uptime check on `https://<domain>/healthz` | VM, Nginx, app or DB down; certificate expired | external monitor (1) |
+| Error emails to `ALERT_EMAIL` | exceptions in pages, webhooks, scans, auto restore, digest | `.env` (2) |
+| Heartbeats for the daily scan and the backup | cron not running, job silently stopped | external monitor (3) |
+
+**1. Uptime monitor.** Any external HTTP monitor with a free tier works (e.g. UptimeRobot, Better Stack).
+Check `https://<domain>/healthz` every 5 minutes, alert when the status isn't 200 or the body isn't `ok`.
+Also enable its SSL-expiry alert (Certbot renews automatically; this catches a broken renewal).
+It must run outside OCI: a check from the VM can't report that the VM is down.
+
+**2. Error emails.** Set `ALERT_EMAIL` in `.env` (required in production) and redeploy.
+`reportError()` in `app/lib/alerts.server.ts` writes one `[error] <source> …` line to the PM2 log and
+emails it: the same problem at most once an hour, at most 10 emails an hour, and the next email says
+how many were held back. Sources: `request`/`render` (any loader/action/page error; redirects and 4xx
+are not errors), `daily-scan`, `auto-rule`, `weekly-digest`, `uninstall-purge`, `auto-restore`,
+`scan`, `unhandled-rejection`, `uncaught-exception` (logged, emailed, then the process exits and PM2
+restarts it). Emails hold the message, shop domain, path and a short stack; never query strings
+(session tokens), request bodies or customer data. They go out through the same SMTP as the digest.
+
+**3. Heartbeats** (a "dead man's switch", e.g. healthchecks.io free tier). Create two checks:
+- *daily scan*: period 1 day, grace 2 hours → put its URL in `.env` as `HEARTBEAT_DAILY_SCAN_URL`.
+  The app pings it after each run, `…/fail` if any shop failed.
+- *backup*: period 1 day, grace 2 hours → pass its URL as the 3rd argument of `setup-backups.sh`
+  (or add `PING_URL=` to `/etc/deadstock-backup.conf`). The script pings on success, `…/fail` on failure.
+If a ping doesn't arrive, the service emails you: that is how a stopped cron or a dead VM gets noticed.
+
+**Logs**
+```bash
+sudo -u deadstock pm2 logs deadstock --lines 200          # app log (stdout + errors)
+sudo -u deadstock pm2 logs deadstock --err --lines 100    # errors only
+grep '\[error\]' /home/deadstock/.pm2/logs/deadstock-error.log | tail
+tail -n 50 /var/log/deadstock-cron.log /var/log/deadstock-backup.log
+sudo tail -n 50 /var/log/nginx/error.log
+```
+Rotation (installed by `setup-app.sh`): PM2 logs via `pm2-logrotate` (10 MB, 14 files, gzip);
+`/var/log/deadstock-*.log` via `/etc/logrotate.d/deadstock` (weekly, 8 weeks). Nginx and syslog
+rotate by Ubuntu's defaults.
+
+**Test it once after setup**
+- Error email: `cd /srv/deadstock && sudo -u deadstock bash -c 'curl -s -X POST -H "Authorization: Bearer $(node -p "require(\"node:util\").parseEnv(require(\"node:fs\").readFileSync(\".env\",\"utf8\")).CRON_SECRET")" http://127.0.0.1:3000/internal/jobs/test-alert'`
+  → `"emailed":true` and a "Test alert" email arrives. No email? `pm2 logs deadstock --err` shows `alert email failed: …`.
+- Uptime: `sudo -u deadstock pm2 stop deadstock` → the monitor alerts within ~10 minutes; then `pm2 start deadstock`.
+- Heartbeats: both checks turn green after the next runs (05:15 and 03:30 UTC); `sudo bash /srv/deadstock/deploy/backup-db.sh` pings the backup check right away.

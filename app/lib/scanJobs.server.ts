@@ -17,6 +17,7 @@
 
 import type { DeadStockReport, ScanProgress } from "./deadStock.server";
 import { newScanProgress } from "./deadStock.server";
+import { reportError } from "./alerts.server";
 
 /** Finished scans are reused this long (the page shows "Scanned N min ago" + Rescan). */
 export const SCAN_MAX_AGE_MS = 30 * 60 * 1000;
@@ -80,7 +81,7 @@ export function getOrStartScan(
 		(e) => {
 			job.error = e instanceof Error ? e.message : String(e);
 			job.finishedAt = Date.now();
-			console.error(`[scan] ${key} failed:`, job.error);
+			reportError("scan", e, { job: key });
 			// Don't keep failures: the next page load tries again.
 			if (jobs.get(key) === job) jobs.delete(key);
 		},
