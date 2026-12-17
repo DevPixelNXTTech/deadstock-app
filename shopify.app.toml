@@ -10,7 +10,7 @@ name = "clearance - local"
 scopes = "write_products,read_orders,read_inventory,read_locations"
 
 [webhooks]
-api_version = "2027-01"
+api_version = "2026-10"
 
   [[webhooks.subscriptions]]
   uri = "/webhooks/app/uninstalled"

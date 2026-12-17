@@ -45,9 +45,10 @@ Re-check the page right before submitting; it changes without a version number.
 
 Other things noticed while auditing:
 
-- **API versions differ:** app `ApiVersion.October26` (2026-10), webhooks `2027-01`, events `2026-10`.
-  Before the production deploy, set all three to the latest *stable* version at that time and re-run the
-  webhook tests (orders/create, uninstall, subscriptions, compliance).
+- **API versions aligned (2026-12-17):** app (`ApiVersion.October26`), webhooks and events all on `2026-10`
+  (webhooks were on `2027-01`, not yet stable). Checked: config pushed to the dev app, test orders/create and
+  customers/data_request webhooks at 2026-10 delivered and handled. When upgrading later, change all three
+  together (`shopify.server.ts`, `.graphqlrc.ts`, both `api_version` lines in `shopify.app.toml`).
 - Public page at the app URL now has the app's name, a short description, privacy policy and support
   email, instead of the template placeholder text.
 
