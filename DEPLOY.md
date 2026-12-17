@@ -10,6 +10,7 @@ Files used here:
 | File | What it is |
 |---|---|
 | `deploy/provision.sh` | One-time server setup (P9.1), safe to re-run |
+| `deploy/open-ports.sh` | Opens 80/443 in the VM firewall (P9.2), safe to re-run |
 | `deploy/nginx/deadstock.conf` | Nginx site template (proxy to 127.0.0.1:3000, `/internal/` blocked) |
 | `ecosystem.config.cjs` | PM2 process file: one process, fork mode |
 | `deploy/env.production.example` | List of production env vars |
@@ -41,14 +42,26 @@ To look at the data from your PC, use an SSH tunnel (no phpMyAdmin on the server
 `ssh -L 3307:127.0.0.1:3306 ubuntu@<ip>` and point DBeaver/HeidiSQL at `127.0.0.1:3307`.
 
 ## P9.2 — Open ports 80/443 (both places)
-1. OCI console → VCN → the subnet's security list → add ingress rules TCP 80 and 443 from `0.0.0.0/0`.
-2. On the VM (Ubuntu images on OCI use iptables rules, not ufw):
-   ```bash
-   sudo iptables -I INPUT 6 -m state --state NEW -p tcp --dport 80 -j ACCEPT
-   sudo iptables -I INPUT 6 -m state --state NEW -p tcp --dport 443 -j ACCEPT
-   sudo netfilter-persistent save
-   ```
-3. Certificate: `sudo certbot --nginx -d app.example.com --redirect` (renewal is automatic: `systemctl list-timers | grep certbot`).
+Traffic has to pass two firewalls; opening only one is the classic OCI mistake (requests just time out).
+
+1. **OCI security list** (cloud firewall, in the console):
+   Networking → Virtual cloud networks → your VCN → the VM's subnet → its security list → *Add ingress rules*:
+
+   | Source CIDR | IP protocol | Destination port |
+   |---|---|---|
+   | `0.0.0.0/0` | TCP | 80 |
+   | `0.0.0.0/0` | TCP | 443 |
+
+   Leave the existing SSH rule (22). Don't add 3000 or 3306: the app and the DB are reached only on the VM.
+2. **VM firewall** (iptables on the VM): `sudo bash deploy/open-ports.sh`.
+   It inserts the two ACCEPT rules *above* the image's final REJECT rule and saves them so they survive a reboot.
+3. Check from your PC: `curl -I http://app.example.com/`
+   - times out → step 1 or 2 is missing
+   - `502 Bad Gateway` → both open, Nginx answers; the app isn't running yet (P9.3)
+4. HTTPS certificate (needs port 80 reachable): `sudo certbot --nginx -d app.example.com --redirect`.
+   Certbot asks for an email and for you to accept Let's Encrypt's terms. Renewal is automatic:
+   `systemctl list-timers | grep certbot`; test it with `sudo certbot renew --dry-run`.
+   Then `curl -I https://app.example.com/` should answer over HTTPS (still 502 until P9.3).
 
 ## P9.3 — Deploy the code and start it
 _To be written in P9.3: clone into `/srv/deadstock` as `deadstock`, `.env` from

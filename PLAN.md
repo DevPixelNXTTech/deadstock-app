@@ -216,6 +216,7 @@ Each task: **what to build** → **done when** (acceptance test you can do by ha
 - [ ] **P9.1** VM: Node LTS, PM2 (fork mode, one instance: scan jobs are in memory, P8.2), Nginx, Certbot (Let's Encrypt), MariaDB/MySQL bound to localhost.
   *Prepared 2026-12-17 (not run yet — needs the VM): `deploy/provision.sh` (Ubuntu 24.04 arm64: Node 24, PM2, Nginx, Certbot, MariaDB on 127.0.0.1, `deadstock` user, DB + user), `deploy/nginx/deadstock.conf`, `ecosystem.config.cjs`, `deploy/env.production.example`, DEPLOY.md. Checked locally: script syntax; production build started the PM2 way (`--env-file=.env`, HOST 127.0.0.1) listens on localhost only, serves `/privacy`, cron route refuses without the secret. Tick after running it on the VM.*
 - [ ] **P9.2** Open ports 80/443 in **both** the OCI security list and the VM firewall.
+  *Prepared 2026-12-17 (not run yet — needs the VM): `deploy/open-ports.sh` (iptables ACCEPT for 80/443 inserted above the image's REJECT rule, saved with netfilter-persistent; stops if ufw is active), DEPLOY.md steps for the security list, the check (timeout vs 502) and Certbot. Tick after both firewalls are open and HTTPS answers.*
 - [ ] **P9.3** Production env vars; `npm run build` + `npm run setup` (prisma migrate deploy); PM2 startup on reboot.
 - [ ] **P9.4** `shopify app deploy` with the production URL; enable bulk queries for the production app with the server's IP allowlisted (P8.1); daily DB backup (mysqldump + copy off the server).
 - [ ] **P9.5** Uptime check and error logging.
@@ -385,6 +386,7 @@ Each task: **what to build** → **done when** (acceptance test you can do by ha
 | 2026-12-17 | Server DB: MariaDB 10.11 (Ubuntu package). Local XAMPP is MariaDB 10.4 (end of life) — upgrade local to 10.11 before launch to keep "same engine and version" | No supported 10.4 package exists for Ubuntu 24.04; Prisma migrations so far use nothing that differs |
 | 2026-12-17 | Node listens on 127.0.0.1:3000 (`HOST`), only Nginx is public; env loaded with `node --env-file=.env` in PM2 | No direct access to the app port; no dotenv package needed |
 | 2026-12-17 | `package-lock.json` is committed (removed from the template's .gitignore) | `npm ci` on the server installs exactly the tested versions |
+| 2026-12-17 | Only 22, 80 and 443 open to the internet; app port 3000 and DB 3306 stay closed in both firewalls | Nginx is the only public entry; the DB is reached through an SSH tunnel |
 
 ## 8. Open questions
 
