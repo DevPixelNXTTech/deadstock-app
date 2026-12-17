@@ -226,6 +226,7 @@ Each task: **what to build** → **done when** (acceptance test you can do by ha
 
 ### Phase 10 – Beta & launch
 - [ ] **P10.1** Final name + domain + trademark check; create the production app (or rename) in the Partner Dashboard; app icon and screenshots.
+  *In progress 2026-12-17: name screening and listing rules in `docs/LISTING.md` (30-character name limit, draft subtitle/introduction/details/features within limits, pricing details from `plans.ts`, screenshot shot-list, review prep); name-independent icon `docs/listing/icon.svg` → `icon-1200.png` (1200×1200, no text) via `docs/listing/render-icon.mjs`. Open: the name (user's decision), domain, official trademark search, production app (P9.4 steps), screenshots (after the name, on the production app).*
 - [ ] **P10.2** Private beta with 10–25 real merchants (custom distribution or unlisted).
 - [ ] **P10.3** Measure: false-flag rate, install→paid conversion, monthly churn, cash recovered per store.
 - [ ] **P10.4** Go/no-go on public launch (business case targets: ≥12% conversion, ≤5% monthly churn).
@@ -402,10 +403,13 @@ Each task: **what to build** → **done when** (acceptance test you can do by ha
 | 2026-12-17 | Error reporting in-house (`reportError` → PM2 log + throttled email via the existing SMTP), no Sentry-style service for now | No new processor of merchant data to disclose; enough at beta size; revisit if volume grows |
 | 2026-12-17 | Redirects, thrown Responses, 4xx route errors and aborted requests are not reported | Bots probing random paths would otherwise use up the 10-emails-per-hour budget |
 | 2026-12-17 | Monitoring = external uptime check on `/healthz` + heartbeats (dead man's switch) for the daily scan and backup | Each catches what the others can't: a down VM sends no email, a stopped cron throws no error |
+| 2026-12-17 | Name stays open; Stalo and Clearo dropped after screening; Idlo kept only as a fallback (likely not registrable as a trademark) | Existing software trademarks / apps with the same or similar name; an unregistrable brand can't stop copycats |
+| 2026-12-17 | Listing name = brand first, ≤ 30 characters; "{Name} – Dead Stock Clearance" only if the brand has ≤ 7 characters, else "{Name} – Dead Stock" | Shopify App Store rule 4.1 / best practice 5.A.1 |
+| 2026-12-17 | App icon is symbol-only (price tag + down-then-up arrow), rendered from SVG by a script | Shopify discourages text in icons; survives the naming decision; re-renderable without design tools |
 
 ## 8. Open questions
 
-- Final app name (Idlo? Stalo? Clearo?) and domain — dev app currently "clearance - local"
+- Final app name and domain — dev app currently "clearance - local". Screened 2026-12-17 (docs/LISTING.md §1): Stalo and Clearo clash with existing marks/apps; Idlo is usable but likely not registrable (Article 6ter IGO abbreviation); Driftstock cleanest so far. Listing name max 30 characters, brand first: with " – Dead Stock Clearance" the brand can have 7 characters at most. Official trademark search before buying the domain.
 - Legal entity name/address for the privacy policy, real `SUPPORT_EMAIL`, and a review of the policy text before listing *(P7.3)*
 - Email provider for the digest *(P4.3: any SMTP provider works; pick one before deploy and set up SPF/DKIM for the sending domain)*
 - Should auto-rules be Starter or Growth only?

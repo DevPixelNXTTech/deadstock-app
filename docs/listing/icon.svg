@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 1200" width="1200" height="1200">
+  <!-- P10.1 app icon, name-independent: a price tag with a "marked down, then recovered" arrow.
+       Shopify: 1200×1200 PNG/JPEG, square with padding (corners are rounded by Shopify), no text. -->
+  <rect width="1200" height="1200" fill="#1B4D3E"/>
+  <!-- tag body, pointing left; the wide round stroke softens the corners -->
+  <polygon points="215,600 390,345 945,345 945,855 390,855"
+           fill="#F4F1E8" stroke="#F4F1E8" stroke-width="60" stroke-linejoin="round"/>
+  <!-- tag hole -->
+  <circle cx="335" cy="600" r="42" fill="#1B4D3E"/>
+  <!-- arrow: down (markdown), then up (sold, price restored) -->
+  <polyline points="470,490 640,735 829,537"
+            fill="none" stroke="#E0592A" stroke-width="72" stroke-linecap="round" stroke-linejoin="round"/>
+  <polygon points="905,458 883,589 775,486" fill="#E0592A" stroke="#E0592A" stroke-width="24" stroke-linejoin="round"/>
+</svg>
