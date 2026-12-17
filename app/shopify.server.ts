@@ -42,8 +42,15 @@ const shopify = shopifyApp({
   billing,
   hooks: {
     // P7.2: (re)installed: record it and cancel any pending data purge.
-    afterAuth: async ({ session }) => {
-      await markInstalled(session.shop);
+    afterAuth: async ({ session, admin }) => {
+      // P10.3: dev stores are left out of the launch metrics. Unknown (null) if the call fails.
+      const devStore = await admin
+        .graphql(`#graphql
+          query DevStore { shop { plan { partnerDevelopment } } }`)
+        .then((r) => r.json())
+        .then((j: { data?: { shop?: { plan?: { partnerDevelopment?: boolean } | null } } }) => j.data?.shop?.plan?.partnerDevelopment ?? null)
+        .catch(() => null);
+      await markInstalled(session.shop, new Date(), devStore);
     },
   },
   future: {

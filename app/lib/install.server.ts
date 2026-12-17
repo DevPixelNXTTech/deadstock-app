@@ -13,17 +13,24 @@
 
 import prisma from "../db.server";
 import { deleteShopData } from "./compliance.server";
+import { recordInstall, recordUninstall } from "./metrics.server";
 
 /** Fallback for a missed shop/redact (Shopify sends it after 2 days). */
 export const PURGE_AFTER_DAYS = 7;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
-/** After OAuth / token exchange: the shop is installed (again); cancel any pending purge. */
-export async function markInstalled(shop: string, now = new Date()) {
+/**
+ * After OAuth / token exchange: the shop is installed (again); cancel any pending purge.
+ * `devStore` (P10.3): from the Admin API in afterAuth; undefined = not checked, keeps the stored value.
+ */
+export async function markInstalled(shop: string, now = new Date(), devStore?: boolean | null) {
+	const existing = await prisma.shopInstall.findUnique({ where: { shop }, select: { uninstalledAt: true, devStore: true } });
+	await recordInstall(existing, devStore ?? existing?.devStore ?? null, now);
+	const dev = devStore === undefined || devStore === null ? {} : { devStore };
 	await prisma.shopInstall.upsert({
 		where: { shop },
-		create: { shop, installedAt: now },
-		update: { uninstalledAt: null, purgeAfter: null },
+		create: { shop, installedAt: now, ...dev },
+		update: { uninstalledAt: null, purgeAfter: null, ...dev },
 	});
 }
 
@@ -37,6 +44,9 @@ export async function markUninstalled(shop: string, now = new Date()) {
 
 	const existing = await prisma.shopInstall.findUnique({ where: { shop } });
 	if (!existing?.uninstalledAt) {
+		// P10.3: count it once, before the cached plan is reset below.
+		const sub = await prisma.subscription.findUnique({ where: { shop }, select: { plan: true, test: true } });
+		await recordUninstall(existing, sub, now);
 		const purgeAfter = new Date(now.getTime() + PURGE_AFTER_DAYS * DAY_MS);
 		await prisma.shopInstall.upsert({
 			where: { shop },

@@ -12,6 +12,7 @@ import prisma from "../db.server";
 import { run, type AdminGraphql } from "./deadStock.server";
 import { effectivePlan, isPaidPlan, planFromSubscriptionName, planRank, type PlanId } from "./plans";
 import { getBetaGrant } from "./beta.server";
+import { recordPlanChange } from "./metrics.server";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -89,6 +90,9 @@ export async function syncPlan(graphql: AdminGraphql, shop: string): Promise<Pla
 		create: { shop, ...state, syncedAt: new Date() },
 		update: { ...state, syncedAt: new Date() },
 	});
+	// P10.3: count starts/stops of real payments; remember dev-store status for the metrics.
+	await recordPlanChange(shop, existing, state, isDevStore);
+	await prisma.shopInstall.updateMany({ where: { shop, OR: [{ devStore: null }, { devStore: !isDevStore }] }, data: { devStore: isDevStore } });
 	return { ...state, isDevStore };
 }
 

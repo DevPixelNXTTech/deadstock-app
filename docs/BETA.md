@@ -105,19 +105,25 @@ Day 80 (before the end):
 
 ## 7. What to track (input for P10.3)
 
-Keep a simple sheet per beta shop (not in the app database, not in git — it holds merchant names and emails):
+**In the app** — `deploy/metrics.sh` on the server (see DEPLOY.md) prints:
+
+- per installed shop: plan, beta end, onboarded, clearances, cash recovered (all time / 30 days), false-flag rate
+- overall false-flag rate (latest scan per shop: marked "not dead" ÷ (still listed + marked)) and the reasons
+- per month: installs, reinstalls, uninstalls, paying at month start, started/stopped paying, churn, cohort conversion
+  (and how many converted while their beta was still running)
+
+The month figures are anonymous counters that survive the deletion of an uninstalled shop's data; dev stores and test
+charges are never counted. Beta conversion is skewed by design (a free Scale plan delays paying), so read the
+"(in beta)" column and the cohorts whose beta has ended.
+
+**Outside the app** — a short sheet per beta shop (not in the app database, not in git: it holds names and emails):
 
 | Field | Source |
 |---|---|
 | Shop domain, contact, vertical, variant count, locations | onboarding |
-| Install date, beta end date | `beta.mjs list` |
-| Flagged vs "not really dead" count (day 14) | question 1 → false-flag rate |
-| Clearances applied, auto rule on/off | Clearance history / Settings |
-| Cash recovered | Home page |
-| Chose a paid plan? Which? Uninstalled? When? | Plans / uninstall webhook |
-
-Note: grants and all shop data are deleted on `shop/redact`, so record uninstalls in the sheet when they happen —
-the database can't answer "how many beta shops churned" afterwards.
+| "Not really dead" items they named on the day-14 call, and why | question 1 (cross-check with the in-app marks) |
+| Answers to the day-45 / day-80 questions; would pay? which plan? | check-ins |
+| Uninstall date and reason, if they tell us | email / call |
 
 ## 8. End of beta
 

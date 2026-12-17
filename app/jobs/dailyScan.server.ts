@@ -18,6 +18,7 @@ import { findDeadStock, type AdminGraphql } from "../lib/deadStock.server";
 import { getSettingsValues } from "../lib/settings.server";
 import { getActiveMarks } from "../lib/feedback.server";
 import { getPlan, syncPlan } from "../lib/billing.server";
+import { snapshotMonthStart } from "../lib/metrics.server";
 import { PLANS } from "../lib/plans";
 import { FLAGGED_LEVELS } from "../lib/stockLevels";
 import { numericId, sendWeeklyDigestIfDue, type DigestOutcome } from "../lib/digest.server";
@@ -158,6 +159,8 @@ export function runDailyScan(adminFor: AdminForShop = offlineAdmin, send?: SendE
 	if (running) return running;
 	running = (async () => {
 		const startedAt = new Date().toISOString();
+		// P10.3: churn denominator, once per month. Never fails the run.
+		await snapshotMonthStart().catch((e) => reportError("metrics", e, { what: "month snapshot" }));
 		const shops = await shopsToScan();
 		console.log(`[daily-scan] started: ${shops.length} shop(s)`);
 		const results: ShopScanResult[] = [];

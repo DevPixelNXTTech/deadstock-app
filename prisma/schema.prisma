@@ -207,7 +207,21 @@ model ShopInstall {
   installedAt   DateTime  @default(now())
   uninstalledAt DateTime?
   purgeAfter    DateTime?
+  /// P10.3: development store (from the Admin API); null = not known yet. Dev stores are left out of the metrics.
+  devStore      Boolean?
   updatedAt     DateTime  @updatedAt
 
   @@index([purgeAfter])
+}
+
+/// P10.3: anonymous monthly counters for launch metrics (installs, conversions, churn).
+/// No shop domain or other merchant data, so they survive shop/redact; that is the point.
+/// month = "YYYY-MM" (UTC). Keys and meaning: see app/lib/metrics.server.ts.
+model MetricCounter {
+  month     String   @db.VarChar(7)
+  key       String   @db.VarChar(40)
+  value     Int      @default(0)
+  updatedAt DateTime @updatedAt
+
+  @@id([month, key])
 }

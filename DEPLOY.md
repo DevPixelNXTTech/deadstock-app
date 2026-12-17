@@ -226,3 +226,16 @@ rotate by Ubuntu's defaults.
   → `"emailed":true` and a "Test alert" email arrives. No email? `pm2 logs deadstock --err` shows `alert email failed: …`.
 - Uptime: `sudo -u deadstock pm2 stop deadstock` → the monitor alerts within ~10 minutes; then `pm2 start deadstock`.
 - Heartbeats: both checks turn green after the next runs (05:15 and 03:30 UTC); `sudo bash /srv/deadstock/deploy/backup-db.sh` pings the backup check right away.
+
+## Launch metrics (P10.3)
+
+```bash
+sudo -u deadstock /srv/deadstock/deploy/metrics.sh              # text report, last 12 months
+sudo -u deadstock /srv/deadstock/deploy/metrics.sh --months 24
+sudo -u deadstock /srv/deadstock/deploy/metrics.sh --json       # raw numbers
+```
+
+Shows installed shops (dev stores left out), false-flag rate, cash recovered per currency, and a
+month table: installs, uninstalls, paying shops at month start, started/stopped paying, churn and
+cohort conversion. The month figures come from anonymous counters (no shop names) that survive
+shop/redact; they start counting from the first production install. Beta grants: `docs/BETA.md`.
