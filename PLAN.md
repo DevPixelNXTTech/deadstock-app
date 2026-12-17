@@ -35,8 +35,8 @@ price automatically once an item sells again. We compete on **accuracy** (fewer 
 | 5 | Smarter detection (differentiator) | ✅ Done, except P5.2 (waits for `read_all_orders` approval) |
 | 6 | Billing & plans | ✅ Done |
 | 7 | Compliance & uninstall cleanup | ✅ Done |
-| 8 | Large stores (Bulk Operations) | ⬜ Next |
-| 9 | Deploy to OCI | ⬜ |
+| 8 | Large stores (Bulk Operations) | ✅ Done |
+| 9 | Deploy to OCI | ⬜ Next |
 | 10 | Beta & App Store launch | ⬜ |
 
 Rough effort: phases 1–3 ≈ 2–3 weeks, 4–8 ≈ 3–4 weeks, 9–10 ≈ 1–2 weeks (part-time pace varies).
@@ -209,7 +209,8 @@ Each task: **what to build** → **done when** (acceptance test you can do by ha
   *Done 2026-12-16: `app/lib/bulk.server.ts` (start, poll `bulkOperation(id)`, stream JSONL); `findDeadStock` reads paged or bulk with one classification; daily scan uses mode "auto". Tested: 20 checks on a fake store (bulk = paged report, auto choices, fallback, failure/timeout); live on the dev store: bulk denied → fell back to pages with the same result; after enabling bulk queries (IP allowlist), bulk and paged gave the same report (bulk 8.4 s vs paged 1.8 s on 20 variants).*
 - [x] **P8.2** Background scan with progress indicator instead of scanning on page load.
   *Done 2026-12-16: `app/lib/scanJobs.server.ts` (in-process jobs, reuse running/recent scans, invalidated on price changes); Dead stock page waits up to 3 s, else shows progress (phase + counts) and polls; "Scanned N min ago" + Rescan; page scans use mode "auto" (bulk on big stores). Marks applied after the scan (`applyMarks`). Tested: 18 unit checks + earlier suites; in the browser with bulk forced (≈8 s): progress screen → report, reload served from cache, Rescan shows progress again; auto mode on the dev store loads directly.*
-- [ ] **P8.3** Test with 10,000+ variants (generate test data).
+- [x] **P8.3** Test with 10,000+ variants (generate test data).
+  *Done 2026-12-17: 100 generated products × 100 variants on the dev store (10,029 variants in total, not published to the Online Store), local plan set to Scale for the test. Read-only scan timings: Free limit 200 → 3.8 s, 7 requests; no limit paged → 29.9 s, 52 requests, stopped at the 5,000 cap (truncated); no limit bulk → 21.0 s, 13 requests, all 10,020 in stock; auto → picked bulk, same result; limit 4,000 paged vs bulk → identical. Peak heap ≤ 41 MB. Found and fixed: (1) the store variant count used for the auto choice sent an `inventory_quantity` filter that Shopify ignores and was capped at 10,000 — now counts all variants with `limit: null`; (2) rendering ~10,000 rows froze the page — the table now shows 100 rows per page with Previous/Next. Browser: progress screen → report with 10,018 dead, pager works. Test products deleted afterwards (count back to 29 variants) and plan set back to Free.*
 
 ### Phase 9 – Deploy to OCI
 - [ ] **P9.1** VM: Node LTS, PM2 (fork mode, one instance: scan jobs are in memory, P8.2), Nginx, Certbot (Let's Encrypt), MariaDB/MySQL bound to localhost.
@@ -376,6 +377,9 @@ Each task: **what to build** → **done when** (acceptance test you can do by ha
 | 2026-12-16 | Finished scans reused for 30 min per shop + window + "include new" (inputs fingerprinted: exclusions, plan limit, locations); cleared after apply/revert/restore; Rescan button | Marking, tab switches and returning to the page don't rescan a big store; price changes always show fresh numbers |
 | 2026-12-16 | "Not dead" marks applied after the scan (`applyMarks`), not inside it. A marked variant keeps its scanned level (e.g. Seasonal if it sold last season) but stays out of every count | Lets a cached scan serve mark/unmark instantly; the old "marked stays Dead" was a side effect, not a rule |
 | 2026-12-16 | Scan jobs live in memory, so the app must run as ONE Node process (PM2 fork mode, 1 instance) | No queue/Redis needed at this size; several processes would each scan separately |
+| 2026-12-17 | "Big store?" check counts ALL variants (`productVariantsCount(limit: null)`), not in-stock ones | Shopify ignores the stock filter on the count and caps it at 10,000 without `limit: null`; counting all can only pick bulk a little early, never too late |
+| 2026-12-17 | Dead stock table shows 100 rows per page (client-side paging) | 10,000 Polaris rows at once froze the admin frame; paging keeps tabs, totals and location filter unchanged |
+| 2026-12-17 | The loader still sends every flagged variant to the browser (several MB at 10k); server-side paging deferred | Works at 10k in testing; revisit if beta stores are larger or slower |
 
 ## 8. Open questions
 

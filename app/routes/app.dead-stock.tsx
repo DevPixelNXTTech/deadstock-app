@@ -41,6 +41,8 @@ const PRODUCT_GID = /^gid:\/\/shopify\/Product\/\d+$/;
 const MODAL_ID = "apply-clearance-modal";
 /** P8.2: how long a page load waits for the scan before showing progress instead. */
 const SCAN_WAIT_MS = 3000;
+/** P8.3: rows rendered per page; 10,000 Polaris rows at once froze the page. */
+const ROWS_PER_PAGE = 100;
 
 export const loader = async ({ request }: LoaderFunctionArgs) => {
   const { admin, session } = await authenticate.admin(request);
@@ -212,7 +214,7 @@ function progressText(p: ScanProgress, windowDays: number) {
     case "variants":
       return p.bulk && p.variantsRead === 0
         ? preparing("products")
-        : `Checking variants: ${n(p.variantsRead)}${p.variantsTotal ? ` of about ${n(p.variantsTotal)}` : ""}…`;
+        : `Checking in-stock variants: ${n(p.variantsRead)} so far${p.variantsTotal ? ` (your store has ${n(p.variantsTotal)} variants in total)` : ""}…`;
     case "seasonality":
       return "Checking last year's sales for seasonal items…";
     case "locations":
@@ -293,6 +295,16 @@ function DeadStockPage({ data }: { data: ReadyData }) {
   const rows = report.flaggedVariants.filter((v) => inTab(v, level) && atLocation(v));
   // With a location picked, biggest value at that location first.
   if (locationId) rows.sort((a, b) => valueAt(b, locationId) - valueAt(a, locationId));
+  // Paging (P8.3). Back to the first page whenever the tab or location changes.
+  const pageKey = `${level}|${locationId}`;
+  const [pageState, setPageState] = useState({ key: pageKey, index: 0 });
+  const pageCount = Math.max(1, Math.ceil(rows.length / ROWS_PER_PAGE));
+  const pageIndex = pageState.key === pageKey ? Math.min(pageState.index, pageCount - 1) : 0;
+  const goToPage = (index: number) => {
+    setPageState({ key: pageKey, index });
+    tableRef.current?.scrollIntoView({ block: "start" });
+  };
+  const visibleRows = rows.slice(pageIndex * ROWS_PER_PAGE, (pageIndex + 1) * ROWS_PER_PAGE);
   const tabLabel = (t: Tab) => (t === "MARKED" ? "Marked not dead" : LEVEL_INFO[t].label);
   const listedCount = FLAGGED_LEVELS.reduce((sum, l) => sum + report.levels[l].count, 0);
   const falseFlagRate = falseFlagRatePct(listedCount, report.markedNotDead.count);
@@ -340,7 +352,7 @@ function DeadStockPage({ data }: { data: ReadyData }) {
     tableRef.current?.querySelectorAll<CheckboxLike>("s-checkbox").forEach((box) => {
       box.checked = selected.has(box.value);
     });
-  }, [selected, report, level]);
+  }, [selected, report, level, pageIndex, locationId]);
 
   // Custom discount field.
   useEffect(() => {
@@ -521,7 +533,7 @@ function DeadStockPage({ data }: { data: ReadyData }) {
             <s-banner tone="warning" heading={`Only the first ${report.variantLimit.limit.toLocaleString("en-US")} variants were checked`}>
               {`Your ${planName} plan covers ${report.variantLimit.limit.toLocaleString("en-US")} in-stock variants` +
                 (report.variantLimit.storeTotal != null
-                  ? `; your store has about ${report.variantLimit.storeTotal.toLocaleString("en-US")}${report.variantLimit.storeTotalAtLeast ? "+" : ""}`
+                  ? `; your store has ${report.variantLimit.storeTotal.toLocaleString("en-US")}${report.variantLimit.storeTotalAtLeast ? "+" : ""} variants in total, in stock or not`
                   : "") +
                 ". The oldest ones are checked first, so newer products may be missing. "}
               <s-link href="/app/plans">See plans</s-link>
@@ -743,7 +755,7 @@ function DeadStockPage({ data }: { data: ReadyData }) {
                 <s-table-header format="currency">{locationId ? "Value tied up here" : "Value tied up"}</s-table-header>
               </s-table-header-row>
               <s-table-body>
-                {rows.map((v) => (
+                {visibleRows.map((v) => (
                   <s-table-row key={v.variantId}>
                     <s-table-cell>
                       {v.markedNotDead ? (
@@ -822,6 +834,19 @@ function DeadStockPage({ data }: { data: ReadyData }) {
                 ))}
               </s-table-body>
             </s-table>
+            {pageCount > 1 && (
+              <s-stack direction="inline" gap="base" alignItems="center" justifyContent="center" padding="base">
+                <s-button disabled={pageIndex === 0 || undefined} onClick={() => goToPage(pageIndex - 1)}>
+                  Previous
+                </s-button>
+                <s-text color="subdued">
+                  {`${(pageIndex * ROWS_PER_PAGE + 1).toLocaleString("en-US")}–${Math.min(rows.length, (pageIndex + 1) * ROWS_PER_PAGE).toLocaleString("en-US")} of ${rows.length.toLocaleString("en-US")}`}
+                </s-text>
+                <s-button disabled={pageIndex >= pageCount - 1 || undefined} onClick={() => goToPage(pageIndex + 1)}>
+                  Next
+                </s-button>
+              </s-stack>
+            )}
           </div>
         )}
       </s-section>

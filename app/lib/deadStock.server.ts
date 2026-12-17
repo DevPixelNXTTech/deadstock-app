@@ -111,8 +111,8 @@ export interface DeadStockReport {
 	locationsPartial: boolean;
 	/**
 	 * Plan limit (P6.2): in-stock variants scanned. `reached` = the scan stopped at
-	 * `limit`; `storeTotal` = Shopify's count of in-stock variants (all product
-	 * statuses, so approximate), only read when the limit was reached.
+	 * `limit`; `storeTotal` = Shopify's count of ALL variants (any stock, any
+	 * product status; Shopify can't count in-stock ones), only read when the limit was reached.
 	 */
 	variantLimit: { limit: number; reached: boolean; storeTotal: number | null; storeTotalAtLeast: boolean } | null;
 	/** How orders and variants were read (P8.1); `bulkFallback` = why bulk was given up for pages. */
@@ -143,7 +143,7 @@ export interface ScanProgress {
 	phase: "starting" | "orders" | "variants" | "seasonality" | "locations" | "done";
 	ordersRead: number;
 	variantsRead: number;
-	/** Shopify's count of in-stock variants, when known (auto mode on big stores). */
+	/** Shopify's count of all variants (in stock or not), when known (auto mode on big stores). */
 	variantsTotal: number | null;
 	/** Reading with a bulk operation (Shopify prepares a file first). */
 	bulk: boolean;
@@ -249,8 +249,11 @@ const BULK_VARIANTS_QUERY = `{
   }
 }`;
 
-const IN_STOCK_COUNT_QUERY = `#graphql
-  query InStockVariantsCount { productVariantsCount(query: "inventory_quantity:>0") { count precision } }`;
+// All variants, exact. productVariantsCount can't filter by stock or product status (Shopify ignores
+// inventory_quantity there with an "invalid search field" warning, found in P8.3), and without
+// limit: null it stops at 10,000 ("AT_LEAST").
+const VARIANTS_COUNT_QUERY = `#graphql
+  query StoreVariantsCount { productVariantsCount(limit: null) { count precision } }`;
 
 const ACCESS_SCOPES_QUERY = `#graphql
   query AppAccessScopes { currentAppInstallation { accessScopes { handle } } }`;
@@ -522,11 +525,11 @@ export function compareGid(a: string, b: string) {
 	return na.length - nb.length || (na < nb ? -1 : na > nb ? 1 : 0);
 }
 
-/** Shopify's count of in-stock variants (all product statuses). Null if the count fails. */
-async function countInStock(graphql: AdminGraphql) {
+/** Shopify's count of all variants (any stock, any status; an upper bound for in-stock). Null if the count fails. */
+async function countVariants(graphql: AdminGraphql) {
 	try {
 		type Data = { productVariantsCount: { count: number; precision: string } | null };
-		const data = await run<Data>(graphql, IN_STOCK_COUNT_QUERY, {});
+		const data = await run<Data>(graphql, VARIANTS_COUNT_QUERY, {});
 		const c = data.productVariantsCount;
 		return c ? { count: c.count, atLeast: c.precision === "AT_LEAST" } : null;
 	} catch (e) {
@@ -659,13 +662,14 @@ export async function findDeadStock(
 		for (const v of nodes) if (!consider(v)) return;
 	};
 
-	// Bulk for variants only when pages would stop at the cap before the plan limit does.
-	let inStockCount: { count: number; atLeast: boolean } | null = null;
+	// Bulk for variants only when pages could stop at the cap before the plan limit does.
+	// The count includes out-of-stock variants, so this may pick bulk a little early; never too late.
+	let variantsCount: { count: number; atLeast: boolean } | null = null;
 	let useBulkVariants = mode === "bulk";
 	if (mode === "auto" && (limit == null || limit > PAGED_VARIANT_CAP)) {
-		inStockCount = await countInStock(graphql);
-		progress.variantsTotal = inStockCount?.count ?? null;
-		useBulkVariants = !!inStockCount && (inStockCount.count > PAGED_VARIANT_CAP || inStockCount.atLeast);
+		variantsCount = await countVariants(graphql);
+		progress.variantsTotal = variantsCount?.count ?? null;
+		useBulkVariants = !!variantsCount && (variantsCount.count > PAGED_VARIANT_CAP || variantsCount.atLeast);
 	}
 	progress.phase = "variants";
 	const variantsRead = await withBulk(useBulkVariants, readBulk, readPaged, "variants");
@@ -711,7 +715,7 @@ export async function findDeadStock(
 	let storeTotal: number | null = null;
 	let storeTotalAtLeast = false;
 	if (limitReached) {
-		const c = inStockCount ?? (await countInStock(graphql));
+		const c = variantsCount ?? (await countVariants(graphql));
 		storeTotal = c?.count ?? null;
 		storeTotalAtLeast = c?.atLeast ?? false;
 	}
