@@ -99,12 +99,7 @@ focal point on a solid background (contrast ≥ 4.5:1), alt text, no Shopify log
 
 ## 5. Review submission (P10.5)
 
-- **Screencast** (English): install → onboarding → scan → apply clearance → simulated sale → automatic
-  restore → revert. Expected result stated for each step.
-- **Testing instructions**: the app uses Shopify login only (no separate account), so no credentials;
-  say which demo store has the data and how to trigger a sale.
-- **Demo store URL** with short instructions; **privacy policy** = `https://<domain>/privacy`;
-  **emergency developer contact** in the Partner Dashboard; support email = `SUPPORT_EMAIL`.
+Full checklist, testing instructions, scope justification and screencast script: **docs/REVIEW.md**.
 
 Sources: [App Store requirements](https://shopify.dev/docs/apps/launch/shopify-app-store/app-store-requirements),
 [Listing best practices](https://shopify.dev/docs/apps/launch/shopify-app-store/best-practices) (read 2026-12-17).

@@ -471,7 +471,7 @@ function DeadStockPage({ data }: { data: ReadyData }) {
               variant="tertiary"
               href={`/app/dead-stock?days=${report.windowDays}${includeNew ? "" : "&includeNew=1"}`}
             >
-              {includeNew ? "Skip new products" : "Include new products (for testing)"}
+              {includeNew ? "Skip new products" : "Include new products"}
             </s-button>
           </s-stack>
           <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))", gap: 12 }}>
