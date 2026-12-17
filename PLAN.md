@@ -220,6 +220,7 @@ Each task: **what to build** → **done when** (acceptance test you can do by ha
 - [ ] **P9.3** Production env vars; `npm run build` + `npm run setup` (prisma migrate deploy); PM2 startup on reboot.
   *Prepared 2026-12-17 (not run yet — needs the VM): `deploy/deploy.sh` (env check → checkout → npm ci → build → migrate deploy → PM2 restart → wait for `/healthz`), `deploy/setup-app.sh` (first deploy, `pm2 startup` systemd, cron), `deploy/cron-daily-scan.sh` (secret read from .env), `deploy/check-env.mjs`, new public `/healthz` route (DB `SELECT 1`). Tested locally: full deploy.sh run in a throwaway clone with a throwaway DB and a stand-in pm2 (12 migrations applied, rerun "no pending", healthy after 1 s, listens on 127.0.0.1 only); refuses edited tracked files; check-env catches 10 kinds of bad values; cron script handles 202/409/401/app down; /healthz 200 and 503. Tick after setup-app.sh runs on the VM and the app survives a reboot.*
 - [ ] **P9.4** `shopify app deploy` with the production URL; enable bulk queries for the production app with the server's IP allowlisted (P8.1); daily DB backup (mysqldump + copy off the server).
+  *Prepared 2026-12-17 (not run yet — needs the VM, domain and production app): `deploy/make-production-toml.mjs` (production config generated from `shopify.app.toml`, `--check` used by `npm run deploy:shopify`), `deploy/backup-db.sh` + `deploy/setup-backups.sh` (dump → gzip → age to a public key → 7 days on the VM → OCI Object Storage via instance principal, bucket lifecycle 29 days), DEPLOY.md steps for the production app, bulk allowlist, bucket/policy and restore. Tested locally: generator (only client_id, URL, name, redirect, auto-update differ; stale file, dev Client ID and bad domain refused); backup with stand-ins for age/oci and the real mysqldump: upload args, 7-day retention, failed dump leaves no file and uploads nothing, non-age key refused; restored dump identical to the source (row counts + CHECKSUM TABLE on all 11 tables). Tick after the production app is deployed, bulk is on, and one real backup was restored.*
 - [ ] **P9.5** Uptime check and error logging.
 
 ### Phase 10 – Beta & launch
@@ -393,6 +394,10 @@ Each task: **what to build** → **done when** (acceptance test you can do by ha
 | 2026-12-17 | Server reads the repo with a read-only GitHub deploy key for the app user | No personal token on the server; access limited to this repo, read only |
 | 2026-12-17 | Cron reads `CRON_SECRET` from `.env` via `deploy/cron-daily-scan.sh`, not written in the crontab | One place for the secret; `crontab -l` doesn't reveal it |
 | 2026-12-17 | Public `GET /healthz` (200 "ok" / 503 when the DB is down) | Deploy script waits on it; the P9.5 uptime monitor will use it |
+| 2026-12-17 | Production is a separate Shopify app; its `shopify.app.production.toml` is generated from `shopify.app.toml` (`--check` before every `shopify app deploy`) | The dev app keeps working with tunnels/localhost; webhooks and scopes can't drift between the two |
+| 2026-12-17 | Backups encrypted with age to a public key; the private key never on the server | Dumps contain shop access tokens; a server break-in can't read old backups |
+| 2026-12-17 | Off-server copy in OCI Object Storage (Always Free), written by the VM's instance principal with create/inspect only; lifecycle deletes after 29 days; 7 days kept on the VM | No access keys on the server; the server can't delete backups; matches the 30-day promise in the privacy policy |
+| 2026-12-17 | Dumps without `CREATE DATABASE` (restore into any name); restore test on the PC before ticking P9.4 | An untested backup isn't a backup; testing must not overwrite local data |
 
 ## 8. Open questions
 

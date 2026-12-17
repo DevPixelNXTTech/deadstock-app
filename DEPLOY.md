@@ -15,6 +15,9 @@ Files used here:
 | `deploy/deploy.sh` | Every deploy/update: env check, `npm ci`, build, migrate, restart, health wait |
 | `deploy/check-env.mjs` | Checks `.env` without printing values |
 | `deploy/cron-daily-scan.sh` | Called by cron; starts the daily scan |
+| `deploy/make-production-toml.mjs` | Builds `shopify.app.production.toml` from `shopify.app.toml` (P9.4) |
+| `deploy/backup-db.sh` | Daily encrypted DB backup to Object Storage (P9.4) |
+| `deploy/setup-backups.sh` | One-time: age, OCI CLI, backup config, root cron (P9.4) |
 | `deploy/nginx/deadstock.conf` | Nginx site template (proxy to 127.0.0.1:3000, `/internal/` blocked) |
 | `ecosystem.config.cjs` | PM2 process file: one process, fork mode |
 | `deploy/env.production.example` | List of production env vars |
@@ -110,5 +113,69 @@ sudo -u deadstock bash /srv/deadstock/deploy/cron-daily-scan.sh   # daily-scan H
 sudo reboot   # then healthz and pm2 status again: the app must come back by itself
 ```
 
-## P9.4 / P9.5
-_To be written: `shopify app deploy` with the production URL, bulk-query IP allowlist, backups, uptime check._
+## P9.4 — Production app, bulk queries, backups
+
+### A. The production Shopify app (separate from "clearance - local")
+1. On your PC, in the project folder: `shopify app config link` → **Create a new app** → name it →
+   when asked for the config name, enter `production`. Note the new app's **Client ID**.
+2. Overwrite that file with the generated one (same scopes, webhooks and events as `shopify.app.toml`):
+   `node deploy/make-production-toml.mjs --client-id <Client ID> --domain app.example.com`, then commit it.
+   Never edit `shopify.app.production.toml` by hand: change `shopify.app.toml` and run the command again.
+3. `npm run deploy:shopify` — refuses if the production file is stale, then runs
+   `shopify app deploy --config production` (creates a version and releases it to the production app).
+4. Dashboard → the production app → **Distribution: Public (App Store)**. This choice is permanent.
+5. Put the production Client ID and secret in the server's `.env` (`SHOPIFY_API_KEY`, `SHOPIFY_API_SECRET`)
+   and run `deploy.sh` again.
+6. Smoke test: install the production app on a development store (it shows up under *Test your app*),
+   open it, run a scan, apply and revert one clearance.
+
+The dev app stays as it is: `npm run dev` keeps using `shopify.app.toml` (dev store, tunnel or localhost).
+
+### B. Bulk queries for the production app (P8.1)
+Dev Dashboard → the **production** app → enable bulk queries. It needs an IP allowlist: add the VM's
+reserved public IP (from the OCI console; on the VM `curl -4 https://checkip.amazonaws.com` shows the
+address Shopify sees). Shopify turns bulk queries off after 60 days unused; the app then falls back to
+paged reads (slower, capped at 5,000 variants) and works on.
+
+### C. Daily backups (encrypted, off the server)
+What it does (`deploy/backup-db.sh`, 03:30 UTC): `mariadb-dump` (InnoDB snapshot, no locks) → gzip →
+encrypt with **age** to your public key → keep 7 days on the VM → upload to an Object Storage bucket.
+The server can only encrypt; the private key never goes on it. The dump holds shop access tokens,
+so treat the key like a password.
+
+1. **Key, on your PC** (once): install age (`winget install FiloSottile.age`), then
+   `age-keygen -o deadstock-backup-key.txt`. Store that file in your password manager; it prints the
+   public key (`age1…`) needed below. Lose the private key and the backups can't be read.
+2. **Bucket** (OCI console → Storage → Buckets): create `deadstock-backups`, Standard tier, private.
+   Add a **lifecycle rule**: *Delete*, objects older than **29 days**, prefix `daily/` (the privacy
+   policy promises backups are gone within 30 days). Lifecycle needs this policy once per region:
+   `Allow service objectstorage-<region> to manage object-family in compartment <compartment>`
+3. **Let the VM write, without keys** (Identity → Domains → Default → Dynamic groups):
+   group `deadstock-vm`, rule `instance.id = '<the VM's OCID>'`. Then a policy:
+   ```
+   Allow dynamic-group 'Default'/'deadstock-vm' to manage objects in compartment <compartment>
+     where all {target.bucket.name='deadstock-backups', any {request.permission='OBJECT_CREATE', request.permission='OBJECT_INSPECT'}}
+   ```
+   Create and list only: the server cannot read or delete backups, so a break-in can't wipe them.
+4. **On the VM**: `sudo bash /srv/deadstock/deploy/setup-backups.sh age1… deadstock-backups`.
+   It installs age and the OCI CLI, writes `/etc/deadstock-backup.conf`, runs a first backup and adds
+   root's cron line. Log: `/var/log/deadstock-backup.log`.
+
+**Restore test on your PC** (do it once now, then every few months). Download an object from the
+bucket in the console, then in Git Bash:
+```bash
+age -d -i deadstock-backup-key.txt deadstock-<stamp>.sql.gz.age | gunzip > restore.sql
+/c/xampp/mysql/bin/mysql.exe -u root -e "CREATE DATABASE deadstock_restore CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci"
+/c/xampp/mysql/bin/mysql.exe -u root deadstock_restore < restore.sql
+/c/xampp/mysql/bin/mysql.exe -u root -e "SELECT COUNT(*) FROM deadstock_restore._prisma_migrations"
+```
+Then drop `deadstock_restore` and delete `restore.sql` (it holds the tokens, unencrypted).
+The dump has no `CREATE DATABASE`, so it loads into any database name. Windows lowercases table names
+(fine for reading); never move a dump made on Windows to the server (Prisma needs `Session`, not `session`).
+
+**Disaster restore on the server**: `sudo -u deadstock pm2 stop deadstock`, copy the backup to the VM,
+decrypt it on your PC first (the key must not go on the server) or pipe it through ssh, load it into an
+empty `deadstock` database, run `deploy.sh` (applies any newer migrations), then `pm2 start`.
+
+## P9.5
+_To be written: uptime check on `/healthz`, error logging, PM2 log rotation._
