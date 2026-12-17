@@ -6,12 +6,24 @@ import { getShopInfo } from "../lib/clearanceHistory.server";
 import { getCashRecovered, getScanTrend, type SalesTotals } from "../lib/stats.server";
 import { TREND_DAYS, type TrendPoint } from "../lib/trend";
 import { TrendChart } from "../components/TrendChart";
+import { getBetaGrant } from "../lib/beta.server";
+import { BETA_WARN_DAYS, PLANS, daysUntil, isBetaActive } from "../lib/plans";
 
 export const loader = async ({ request }: LoaderFunctionArgs) => {
   const { admin, session } = await authenticate.admin(request);
-  const [cash, shop] = await Promise.all([getCashRecovered(session.shop), getShopInfo(admin.graphql)]);
+  const [cash, shop, grant] = await Promise.all([
+    getCashRecovered(session.shop),
+    getShopInfo(admin.graphql),
+    getBetaGrant(session.shop),
+  ]);
   const trend = await getScanTrend(session.shop, shop.timeZone);
-  return { cash, currencyCode: shop.currencyCode, trend };
+  // P10.2: remind beta merchants in the last two weeks (the Plans page explains the rest).
+  const now = new Date();
+  const betaEnding =
+    isBetaActive(grant, now) && daysUntil(grant.endsAt, now) <= BETA_WARN_DAYS
+      ? { plan: grant.plan, endsAt: grant.endsAt.toISOString(), daysLeft: daysUntil(grant.endsAt, now) }
+      : null;
+  return { cash, currencyCode: shop.currencyCode, trend, betaEnding };
 };
 
 function formatMoney(amount: string, currencyCode: string) {
@@ -107,10 +119,21 @@ function DeadStockTrend({ trend, currencyCode }: { trend: TrendPoint[]; currency
 }
 
 export default function Index() {
-  const { cash, currencyCode, trend } = useLoaderData<typeof loader>();
+  const { cash, currencyCode, trend, betaEnding } = useLoaderData<typeof loader>();
 
   return (
     <s-page heading="Overview">
+      {betaEnding && (
+        <s-banner tone="warning" heading={`The beta ends in ${betaEnding.daysLeft} ${betaEnding.daysLeft === 1 ? "day" : "days"}`}>
+          <s-stack direction="block" gap="small-200">
+            <s-text>
+              {`Your free ${PLANS[betaEnding.plan].name} access ends on ${longDate(betaEnding.endsAt.slice(0, 10))}. ` +
+                "Nothing in your store changes then; prices on clearance still restore automatically."}
+            </s-text>
+            <s-link href="/app/plans">Choose a plan to keep paid features</s-link>
+          </s-stack>
+        </s-banner>
+      )}
       <s-section heading="Cash recovered">
         <s-stack direction="block" gap="base">
           <s-paragraph>

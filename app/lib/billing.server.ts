@@ -10,7 +10,8 @@
 
 import prisma from "../db.server";
 import { run, type AdminGraphql } from "./deadStock.server";
-import { isPaidPlan, planFromSubscriptionName, planRank, type PlanId } from "./plans";
+import { effectivePlan, isPaidPlan, planFromSubscriptionName, planRank, type PlanId } from "./plans";
+import { getBetaGrant } from "./beta.server";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -92,9 +93,14 @@ export async function syncPlan(graphql: AdminGraphql, shop: string): Promise<Pla
 }
 
 /** Cached plan (no API call); Free when never synced. For feature gates (P6.2). */
-export async function getPlan(shop: string): Promise<PlanId> {
-	const row = await prisma.subscription.findUnique({ where: { shop }, select: { plan: true } });
-	return row && (row.plan === "FREE" || isPaidPlan(row.plan)) ? (row.plan as PlanId) : "FREE";
+export async function getPlan(shop: string, now: Date = new Date()): Promise<PlanId> {
+	const [row, beta] = await Promise.all([
+		prisma.subscription.findUnique({ where: { shop }, select: { plan: true } }),
+		getBetaGrant(shop),
+	]);
+	const paid: PlanId = row && (row.plan === "FREE" || isPaidPlan(row.plan)) ? (row.plan as PlanId) : "FREE";
+	// P10.2: every feature gate and limit goes through here, so a beta grant applies everywhere.
+	return effectivePlan(paid, beta, now);
 }
 
 const SUBSCRIPTION_STATUS_QUERY = `#graphql

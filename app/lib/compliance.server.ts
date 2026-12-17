@@ -87,6 +87,7 @@ export async function deleteShopData(shop: string, topic: "SHOP_REDACT" | "UNINS
 		prisma.subscription.deleteMany({ where: { shop } }),
 		prisma.session.deleteMany({ where: { shop } }),
 		prisma.shopInstall.deleteMany({ where: { shop } }),
+		prisma.betaAccess.deleteMany({ where: { shop } }),
 	]);
 	const rowsFound = counts.reduce((sum, c) => sum + c.count, 0);
 	await log(shop, topic, 0, rowsFound);

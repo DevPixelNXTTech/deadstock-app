@@ -5,9 +5,13 @@ import { useAppBridge } from "@shopify/app-bridge-react";
 import { boundary } from "@shopify/shopify-app-react-router/server";
 import { authenticate } from "../shopify.server";
 import { syncPlan, waitForChargeStatus } from "../lib/billing.server";
+import { getBetaGrant } from "../lib/beta.server";
 import {
+  BETA_WARN_DAYS,
   PLAN_IDS,
   PLANS,
+  daysUntil,
+  isBetaActive,
   TRIAL_DAYS,
   formatVariantLimit,
   isPaidPlan,
@@ -24,7 +28,12 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
   // Read that charge's status first: an approved one turns ACTIVE a moment later.
   const chargeId = new URL(request.url).searchParams.get("charge_id");
   const chargeStatus = chargeId ? await waitForChargeStatus(admin.graphql, chargeId) : null;
-  const state = await syncPlan(admin.graphql, session.shop);
+  const [state, grant] = await Promise.all([syncPlan(admin.graphql, session.shop), getBetaGrant(session.shop)]);
+  // P10.2: the beta plan while it runs (days computed here, not in render).
+  const now = new Date();
+  const beta = isBetaActive(grant, now)
+    ? { plan: grant.plan, endsAt: grant.endsAt.toISOString(), daysLeft: daysUntil(grant.endsAt, now) }
+    : null;
   // Banner for the charge in the URL. It stays in the URL after later actions, so a charge
   // that has since been cancelled or expired gets no banner.
   const returned =
@@ -42,6 +51,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
     currentPeriodEnd: state.currentPeriodEnd?.toISOString() ?? null,
     trialLeft: trialDaysLeft(state.firstPaidAt),
     returned,
+    beta,
   };
 };
 
@@ -91,7 +101,7 @@ const shortDate = (iso: string) =>
   );
 
 export default function PlansPage() {
-  const { plan, isDevStore, test, trialEndsAt, currentPeriodEnd, trialLeft, returned } =
+  const { plan, isDevStore, test, trialEndsAt, currentPeriodEnd, trialLeft, returned, beta } =
     useLoaderData<typeof loader>();
   const fetcher = useFetcher<typeof action>();
   const shopify = useAppBridge();
@@ -135,6 +145,19 @@ export default function PlansPage() {
         </s-banner>
       )}
 
+      {beta && (
+        <s-banner
+          tone={beta.daysLeft <= BETA_WARN_DAYS ? "warning" : "info"}
+          heading={`Beta: ${PLANS[beta.plan].name} is free until ${shortDate(beta.endsAt)}`}
+        >
+          {`Thanks for testing! Every ${PLANS[beta.plan].name} feature is on, at no charge, until ${shortDate(beta.endsAt)} ` +
+            `(${beta.daysLeft} ${beta.daysLeft === 1 ? "day" : "days"} left). You don't need a paid plan during the beta. ` +
+            `Afterwards you're on ${PLANS[plan].name}` +
+            (plan === "FREE" ? "; to keep paid features, choose a plan before the beta ends. " : ". ") +
+            "Paid plans are billed from the day you choose them."}
+        </s-banner>
+      )}
+
       <s-section heading="Your plan">
         <s-stack direction="block" gap="small-200">
           <s-text type="strong">{`${PLANS[plan].name} · ${formatVariantLimit(PLANS[plan].variantLimit)}`}</s-text>
@@ -171,6 +194,7 @@ export default function PlansPage() {
                   <s-stack direction="inline" gap="small-200" alignItems="center">
                     <s-heading>{p.name}</s-heading>
                     {current && <s-badge tone="success">Current</s-badge>}
+                    {beta?.plan === id && !current && <s-badge tone="info">Free in beta</s-badge>}
                   </s-stack>
                   <s-text type="strong">{p.price === 0 ? "Free" : `$${p.price} / 30 days`}</s-text>
                   <s-text color="subdued">{formatVariantLimit(p.variantLimit)}</s-text>

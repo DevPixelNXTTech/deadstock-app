@@ -175,6 +175,17 @@ model Subscription {
   updatedAt        DateTime  @updatedAt
 }
 
+/// P10.2: private beta. A shop with an active grant (endsAt in the future) gets `plan` free, on top of
+/// whatever it pays for (the higher of the two counts). Kept after it ends: P10.3 tells beta shops apart.
+/// Added/ended with scripts/beta.mjs; deleted with the rest of the shop's data (P7.1/P7.2).
+model BetaAccess {
+  shop      String   @id
+  plan      String   @default("SCALE") // PlanId in app/lib/plans.ts
+  endsAt    DateTime
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
 /// Mandatory privacy webhooks received (P7.1): proof each one was handled. Holds no customer data
 /// (no customer ID, email or order IDs), only what was done. Kept after shop/redact as the record of it.
 model ComplianceRequest {

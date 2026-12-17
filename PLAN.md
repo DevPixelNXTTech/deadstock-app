@@ -228,9 +228,11 @@ Each task: **what to build** → **done when** (acceptance test you can do by ha
 - [ ] **P10.1** Final name + domain + trademark check; create the production app (or rename) in the Partner Dashboard; app icon and screenshots.
   *In progress 2026-12-17: name screening and listing rules in `docs/LISTING.md` (30-character name limit, draft subtitle/introduction/details/features within limits, pricing details from `plans.ts`, screenshot shot-list, review prep); name-independent icon `docs/listing/icon.svg` → `icon-1200.png` (1200×1200, no text) via `docs/listing/render-icon.mjs`. Open: the name (user's decision), domain, official trademark search, production app (P9.4 steps), screenshots (after the name, on the production app).*
 - [ ] **P10.2** Private beta with 10–25 real merchants (custom distribution or unlisted).
+  *Prepared 2026-12-17 (beta can't start yet — needs the production app and a reviewed listing with limited visibility): `BetaAccess` table + `scripts/beta.mjs` (list/add/end; default 90 days of Scale), `getPlan()` returns the higher of the paid plan and an active beta grant (`effectivePlan` in `plans.ts`), "Free in beta" badge + banner on Plans, "beta ends in N days" banner on Home in the last 14 days, grants deleted on shop/redact. `docs/BETA.md`: install route, offer, server commands, recruitment criteria and message, onboarding, feedback questions, tracking sheet, end of beta. Tested: 23 unit checks (plan resolution, expiry, script validation, redact); in the browser on the dev store with a 10-day grant (Plans banner + badge, Home banner, Growth-only automatic rule unlocked), banners gone after the grant was removed. **Order change:** the review part of P10.5 (listing with limited visibility) comes before the beta. Tick when 10+ beta shops are installed.*
 - [ ] **P10.3** Measure: false-flag rate, install→paid conversion, monthly churn, cash recovered per store.
 - [ ] **P10.4** Go/no-go on public launch (business case targets: ≥12% conversion, ≤5% monthly churn).
 - [ ] **P10.5** App Store listing and submission for review; ask beta merchants for reviews.
+  *Split by P10.2: submit for review with a **limited-visibility** listing before the beta (beta merchants install from the listing URL); after the P10.4 go, make the listing fully visible and ask for reviews.*
 
 ---
 
@@ -406,6 +408,11 @@ Each task: **what to build** → **done when** (acceptance test you can do by ha
 | 2026-12-17 | Name stays open; Stalo and Clearo dropped after screening; Idlo kept only as a fallback (likely not registrable as a trademark) | Existing software trademarks / apps with the same or similar name; an unregistrable brand can't stop copycats |
 | 2026-12-17 | Listing name = brand first, ≤ 30 characters; "{Name} – Dead Stock Clearance" only if the brand has ≤ 7 characters, else "{Name} – Dead Stock" | Shopify App Store rule 4.1 / best practice 5.A.1 |
 | 2026-12-17 | App icon is symbol-only (price tag + down-then-up arrow), rendered from SVG by a script | Shopify discourages text in icons; survives the naming decision; re-renderable without design tools |
+| 2026-12-17 | Beta merchants install the public production app from a **limited-visibility** listing; custom distribution rejected | Custom distribution = one store/Plus org per app, no Shopify billing, can't be switched later; a limited listing becomes fully visible without reinstalls |
+| 2026-12-17 | Keep the Shopify Billing API (not the newer Shopify App Pricing) | Plans, gates and charge flow are built and tested (P6); App Pricing opt-in is one-way; both satisfy requirement 1.2.1 |
+| 2026-12-17 | Beta offer = Scale free for 90 days via a `BetaAccess` row; effective plan = higher of paid plan and active grant | No fake charges or discount codes; a merchant can subscribe during the beta and keep the plan; expiry needs no job — the date is checked on each request |
+| 2026-12-17 | Beta grants are managed with a CLI script on the server, no admin UI | 10–25 shops; no admin login to build and secure |
+| 2026-12-17 | Beta grants are deleted on shop/redact like all shop data; churn is tracked in a separate sheet outside the app | Privacy promise (P7) beats metrics convenience |
 
 ## 8. Open questions
 
@@ -413,5 +420,6 @@ Each task: **what to build** → **done when** (acceptance test you can do by ha
 - Legal entity name/address for the privacy policy, real `SUPPORT_EMAIL`, and a review of the policy text before listing *(P7.3)*
 - Email provider for the digest *(P4.3: any SMTP provider works; pick one before deploy and set up SPF/DKIM for the sending domain)*
 - Should auto-rules be Starter or Growth only?
+- P10.3 metrics: the database forgets uninstalled shops after shop/redact (48 h). Is the manual beta sheet (docs/BETA.md §7) enough, or keep an anonymous per-shop counter (no shop domain) for churn/conversion?
 - Per-location sales ("dead in Warehouse B, selling in Store A")? Needs fulfillment/POS locations per order; decide after beta feedback (P5.5 shows stock per location only).
 - Do we support stores with multiple currencies / markets in v1? *(P1.6: percentage price lists work; fixed market prices are skipped. Applying to fixed prices too would need `write_markets` / price list updates.)*

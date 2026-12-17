@@ -99,3 +99,24 @@ export const hasFeature = (plan: PlanId, feature: Feature) => planRank(plan) >= 
 
 /** "Growth" — the plan name to show next to a locked feature. */
 export const planNameFor = (feature: Feature) => PLANS[FEATURE_MIN_PLAN[feature]].name;
+
+/** P10.2: free access during the private beta (scripts/beta.mjs grants it). */
+export interface BetaGrant {
+	plan: PlanId;
+	endsAt: Date;
+}
+
+/** Days before the beta ends from which the app warns the merchant. */
+export const BETA_WARN_DAYS = 14;
+
+export const isBetaActive = (grant: BetaGrant | null, now: Date = new Date()): grant is BetaGrant =>
+	grant !== null && grant.endsAt.getTime() > now.getTime();
+
+/** The plan the app acts on: the paid plan, raised to the beta plan while the beta runs. */
+export function effectivePlan(paid: PlanId, grant: BetaGrant | null, now: Date = new Date()): PlanId {
+	return isBetaActive(grant, now) && planRank(grant.plan) > planRank(paid) ? grant.plan : paid;
+}
+
+/** Whole days left until `end` (rounded up; 0 once it has passed). */
+export const daysUntil = (end: Date, now: Date = new Date()) =>
+	Math.max(0, Math.ceil((end.getTime() - now.getTime()) / 86_400_000));
