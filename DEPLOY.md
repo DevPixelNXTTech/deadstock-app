@@ -1,7 +1,11 @@
-# Deploying to OCI (Phase 9)
+# Deploying the app (Phase 9)
 
-Target: one Oracle Cloud Always Free **Ampere A1** VM (arm64), **Ubuntu 24.04**, running Node + PM2
-behind Nginx with a Let's Encrypt certificate and MariaDB on localhost.
+Target: one **Ubuntu 24.04** server running Node + PM2 behind Nginx with a Let's Encrypt certificate
+and MariaDB on localhost. The steps work on both candidates; where they differ, the text says which:
+
+- **OCI**: Oracle Cloud Always Free Ampere A1 VM (arm64)
+- **Hostinger**: KVM VPS (x86-64), plain Ubuntu 24.04 without a control panel
+
 Laravel comparison: Nginx + PHP-FPM + Supervisor becomes Nginx + Node + PM2; `php artisan migrate --force`
 becomes `npm run setup` (`prisma migrate deploy`).
 
@@ -9,6 +13,7 @@ Files used here:
 
 | File | What it is |
 |---|---|
+| `deploy/prepare-vps.sh` | Hostinger only: creates the `ubuntu` sudo user, then turns off password logins (P9.1) |
 | `deploy/provision.sh` | One-time server setup (P9.1), safe to re-run |
 | `deploy/open-ports.sh` | Opens 80/443 in the VM firewall (P9.2), safe to re-run |
 | `deploy/setup-app.sh` | First deploy, PM2 start on reboot, daily cron (P9.3), safe to re-run |
@@ -16,8 +21,8 @@ Files used here:
 | `deploy/check-env.mjs` | Checks `.env` without printing values |
 | `deploy/cron-daily-scan.sh` | Called by cron; starts the daily scan |
 | `deploy/make-production-toml.mjs` | Builds `shopify.app.production.toml` from `shopify.app.toml` (P9.4) |
-| `deploy/backup-db.sh` | Daily encrypted DB backup to Object Storage (P9.4) |
-| `deploy/setup-backups.sh` | One-time: age, OCI CLI, backup config, root cron (P9.4) |
+| `deploy/backup-db.sh` | Daily encrypted DB backup to OCI Object Storage (P9.4) |
+| `deploy/setup-backups.sh` | One-time: age, backup config, root cron (P9.4) |
 | `deploy/logrotate/deadstock` | Rotation for the cron and backup logs (P9.5) |
 | `deploy/nginx/deadstock.conf` | Nginx site template (proxy to 127.0.0.1:3000, `/internal/` blocked) |
 | `ecosystem.config.cjs` | PM2 process file: one process, fork mode |
@@ -47,16 +52,40 @@ The scripts in `deploy/` are written for `deadstock`. For a second app, copy `de
   before adding one. If the VM goes down, all apps on it go down.
 
 ## Before you start
-- A VM: Ubuntu 24.04 (Canonical image, not Oracle Linux), shape VM.Standard.A1.Flex, e.g. 2 OCPU / 12 GB.
-  Give it a **reserved public IP** so it survives a stop/start (bulk queries allowlist it, P9.4).
+- A server:
+  - **OCI**: Ubuntu 24.04 (Canonical image, not Oracle Linux), shape VM.Standard.A1.Flex, e.g. 2 OCPU / 12 GB.
+    Give it a **reserved public IP** so it survives a stop/start (bulk queries allowlist it, P9.4).
+  - **Hostinger**: KVM 2 (2 vCPU / 8 GB), *Plain OS* → Ubuntu 24.04, no panel, no Docker template. Add your SSH
+    public key during setup (or later: VPS → Manage → Settings → SSH keys; Ed25519 works, RSA doesn't).
 - DNS (Hostinger, domain `pxlnxt-apps.com`): an **A record** named `deadstock` pointing to that IP, so the app is at `deadstock.pxlnxt-apps.com`.
-- Your SSH key added when creating the VM. Log in: `ssh ubuntu@<ip>`.
+- Your SSH key added when creating the server. Log in: `ssh -i ~/.ssh/pxlnxt_oci ubuntu@<ip>` (Hostinger: after P9.1 A).
+- The privacy page (`app/routes/privacy/route.tsx`, *Service providers*) names Oracle as the host of the server and
+  database. **On Hostinger, change it before the first deploy**: Hostinger hosts the server and database (and its
+  automatic server backups), Oracle only stores the encrypted backups.
 
 ## P9.1 — Install the stack
+
+### A. Hostinger only: make the login match
+A new Hostinger VPS logs in as `root`. On your PC, in the project folder:
 ```bash
-git clone https://github.com/<you>/deadstock-app.git /tmp/deadstock-setup   # private repo: use a deploy key or a token
-cd /tmp/deadstock-setup
-sudo bash deploy/provision.sh deadstock.pxlnxt-apps.com
+scp -i ~/.ssh/pxlnxt_oci deploy/prepare-vps.sh root@<ip>:/root/
+ssh -i ~/.ssh/pxlnxt_oci root@<ip>
+bash /root/prepare-vps.sh
+```
+It creates the user `ubuntu` with your key and sudo rights, sets the time zone to UTC and turns on automatic
+security updates. Keep that window open; in a **new** one check the new login, then switch off password logins:
+```bash
+ssh -i ~/.ssh/pxlnxt_oci ubuntu@<ip>
+sudo bash /root/prepare-vps.sh --lock-ssh
+```
+From now on use `ubuntu`. Root can still log in with a key, because Hostinger's *Web console* appears to
+work that way; that console is your way back in if SSH ever fails.
+
+### B. Both hosts
+Copy the scripts from your PC (project folder), then run the setup on the server:
+```bash
+scp -i ~/.ssh/pxlnxt_oci -r deploy ubuntu@<ip>:deploy     # on your PC
+sudo bash ~/deploy/provision.sh deadstock.pxlnxt-apps.com   # on the server
 ```
 It installs Node 24 LTS, PM2, Nginx, Certbot and MariaDB, creates the `deadstock` user, `/srv/deadstock`,
 the database with its own user (the `DATABASE_URL` is saved in `/root/deadstock-db.txt`, readable by root only),
@@ -73,9 +102,16 @@ To look at the data from your PC, use an SSH tunnel (no phpMyAdmin on the server
 `ssh -L 3307:127.0.0.1:3306 ubuntu@<ip>` and point DBeaver/HeidiSQL at `127.0.0.1:3307`.
 
 ## P9.2 — Open ports 80/443 (both places)
-Traffic has to pass two firewalls; opening only one is the classic OCI mistake (requests just time out).
+Traffic has to pass two firewalls; opening only one is the classic mistake (requests just time out).
 
-1. **OCI security list** (cloud firewall, in the console):
+1. The **host's firewall**. Either way allow SSH (22), 80 and 443, and nothing else: the app (3000) and the
+   DB (3306) are reached only on the server.
+
+   **Hostinger**: VPS → Manage → Security → Firewall. If no firewall is active there, leave it that way: the
+   server's own firewall (step 2) is enough. If one is active it **drops everything it doesn't list**, so add
+   *accept* rules for TCP 22, 80 and 443 from anywhere and click *Apply changes* (up to two minutes).
+
+   **OCI** security list (in the console):
    Networking → Virtual cloud networks → your VCN → the VM's subnet → its security list → *Add ingress rules*:
 
    | Source CIDR | IP protocol | Destination port |
@@ -83,9 +119,10 @@ Traffic has to pass two firewalls; opening only one is the classic OCI mistake (
    | `0.0.0.0/0` | TCP | 80 |
    | `0.0.0.0/0` | TCP | 443 |
 
-   Leave the existing SSH rule (22). Don't add 3000 or 3306: the app and the DB are reached only on the VM.
-2. **VM firewall** (iptables on the VM): `sudo bash deploy/open-ports.sh`.
-   It inserts the two ACCEPT rules *above* the image's final REJECT rule and saves them so they survive a reboot.
+   Leave the existing SSH rule (22).
+2. The **server's firewall**: `sudo bash ~/deploy/open-ports.sh`. It picks the right method itself:
+   - OCI image: inserts two iptables ACCEPT rules *above* the image's final REJECT rule and saves them.
+   - Hostinger: turns on `ufw` with only SSH, 80 and 443 allowed.
 3. Check from your PC: `curl -I http://deadstock.pxlnxt-apps.com/`
    - times out → step 1 or 2 is missing
    - `502 Bad Gateway` → both open, Nginx answers; the app isn't running yet (P9.3)
@@ -109,7 +146,9 @@ then fill it in (`sudo -u deadstock -H nano /srv/deadstock/.env`):
 - `DATABASE_URL`: from `sudo cat /root/deadstock-db.txt`
 - `SHOPIFY_*`: the **production** app's key/secret (P9.4 creates it); `SHOPIFY_APP_URL=https://deadstock.pxlnxt-apps.com`
 - `CRON_SECRET`: `openssl rand -hex 32`
-- `SMTP_URL`, `EMAIL_FROM`, `SUPPORT_EMAIL`: real values (production refuses to send without them)
+- `SMTP_URL`, `EMAIL_FROM`, `SUPPORT_EMAIL`: real values (production refuses to send without them).
+  On Hostinger, email is limited to 5 messages a minute per VPS; whether that also counts mail sent through an
+  outside SMTP provider isn't documented. Ask their support before many shops turn on the weekly email.
 
 Check it without printing values: `cd /srv/deadstock && sudo -u deadstock node deploy/check-env.mjs`.
 
@@ -156,14 +195,15 @@ sudo reboot   # then healthz and pm2 status again: the app must come back by its
 The dev app stays as it is: `npm run dev` keeps using `shopify.app.toml` (dev store, tunnel or localhost).
 
 ### B. Bulk queries for the production app (P8.1)
-Dev Dashboard → the **production** app → enable bulk queries. It needs an IP allowlist: add the VM's
-reserved public IP (from the OCI console; on the VM `curl -4 https://checkip.amazonaws.com` shows the
+Dev Dashboard → the **production** app → enable bulk queries. It needs an IP allowlist: add the server's
+public IP (OCI: the reserved one; on the server `curl -4 https://checkip.amazonaws.com` shows the
 address Shopify sees). Shopify turns bulk queries off after 60 days unused; the app then falls back to
 paged reads (slower, capped at 5,000 variants) and works on.
 
 ### C. Daily backups (encrypted, off the server)
 What it does (`deploy/backup-db.sh`, 03:30 UTC): `mariadb-dump` (InnoDB snapshot, no locks) → gzip →
-encrypt with **age** to your public key → keep 7 days on the VM → upload to an Object Storage bucket.
+encrypt with **age** to your public key → keep 7 days on the server → upload to a private bucket in
+your free OCI account (also when the app runs on Hostinger: a copy at another company survives losing the server).
 The server can only encrypt; the private key never goes on it. The dump holds shop access tokens,
 so treat the key like a password.
 
@@ -174,16 +214,35 @@ so treat the key like a password.
    Add a **lifecycle rule**: *Delete*, objects older than **29 days**, prefix `daily/` (the privacy
    policy promises backups are gone within 30 days). Lifecycle needs this policy once per region:
    `Allow service objectstorage-<region> to manage object-family in compartment <compartment>`
-3. **Let the VM write, without keys** (Identity → Domains → Default → Dynamic groups):
+3. **Let the server write, but nothing more.** Do a *or* b.
+
+   **a. Hostinger (or any other host): a write-only upload link**
+   - The bucket → *Policies* → *Retention rules* → *Create rule*: time-bound, **14 days**, lock **off**. Nobody can then
+     overwrite or delete a backup younger than that, not even with the link. (Needs bucket versioning off.)
+   - The bucket → *Management* → *Pre-authenticated requests* → *Create*: target *Objects with prefix* `daily/`,
+     access **Permit object writes**, object listing off, expiration **one year** from now.
+   - Copy the URL: it is **shown only once** and is a secret (password manager). It can't read, list or delete.
+   - Put a reminder in your calendar two weeks before it expires: it can't be extended. Make a new link and run the
+     command in step 4 again. (If you forget, uploads fail and the backup heartbeat of P9.5 emails you.)
+   - The link stops working if the OCI user who made it is deleted or loses access to the bucket.
+
+   **b. OCI: the VM's own identity, no secret at all** (Identity → Domains → Default → Dynamic groups):
    group `deadstock-vm`, rule `instance.id = '<the VM's OCID>'`. Then a policy:
    ```
    Allow dynamic-group 'Default'/'deadstock-vm' to manage objects in compartment <compartment>
      where all {target.bucket.name='deadstock-backups', any {request.permission='OBJECT_CREATE', request.permission='OBJECT_INSPECT'}}
    ```
    Create and list only: the server cannot read or delete backups, so a break-in can't wipe them.
-4. **On the VM**: `sudo bash /srv/deadstock/deploy/setup-backups.sh age1… deadstock-backups`.
-   It installs age and the OCI CLI, writes `/etc/deadstock-backup.conf`, runs a first backup and adds
+4. **On the server** (add the heartbeat URL of P9.5 as a last argument if you have it):
+   - Hostinger: `sudo bash /srv/deadstock/deploy/setup-backups.sh age1… --upload-link`, then paste the link when asked
+   - OCI: `sudo bash /srv/deadstock/deploy/setup-backups.sh age1… deadstock-backups`
+
+   It installs age (on OCI also the OCI CLI), writes `/etc/deadstock-backup.conf`, runs a first backup and adds
    root's cron line. Log: `/var/log/deadstock-backup.log`.
+
+**Hostinger's own backups** are a second safety net, not a replacement: it copies the whole server weekly and keeps
+the last two weekly and two daily copies, so they stay within the 30 days of the privacy policy. They are *not*
+encrypted at rest and contain the database, so turn on two-step login for the Hostinger account.
 
 **Restore test on your PC** (do it once now, then every few months). Download an object from the
 bucket in the console, then in Git Bash:
@@ -214,7 +273,7 @@ Three independent signals, so one failure can't hide another:
 **1. Uptime monitor.** Any external HTTP monitor with a free tier works (e.g. UptimeRobot, Better Stack).
 Check `https://deadstock.pxlnxt-apps.com/healthz` every 5 minutes, alert when the status isn't 200 or the body isn't `ok`.
 Also enable its SSL-expiry alert (Certbot renews automatically; this catches a broken renewal).
-It must run outside OCI: a check from the VM can't report that the VM is down.
+It must run outside the server: a check from the server can't report that the server is down.
 
 **2. Error emails.** Set `ALERT_EMAIL` in `.env` (required in production) and redeploy.
 `reportError()` in `app/lib/alerts.server.ts` writes one `[error] <source> …` line to the PM2 log and

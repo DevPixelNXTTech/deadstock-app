@@ -9,7 +9,7 @@ set -euo pipefail
 
 APP_USER="deadstock"
 APP_DIR="/srv/deadstock"
-CRON_TIME="15 5 * * *"   # 05:15 server time (UTC on OCI images)
+CRON_TIME="15 5 * * *"   # 05:15 server time (UTC: OCI images, and prepare-vps.sh sets it)
 CRON_LINE="${CRON_TIME} /bin/bash ${APP_DIR}/deploy/cron-daily-scan.sh >> /var/log/deadstock-cron.log 2>&1"
 
 if [[ $EUID -ne 0 ]]; then echo "Run with sudo." >&2; exit 1; fi

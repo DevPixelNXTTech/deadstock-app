@@ -429,10 +429,13 @@ Each task: **what to build** → **done when** (acceptance test you can do by ha
 | 2026-12-17 | One Admin API version everywhere: 2026-10 (app, webhooks, events, codegen); upgrade all together | 2027-01 wasn't stable yet; mixed versions mean webhook payloads and queries can differ in shape |
 | 2026-12-18 | Domain `pxlnxt-apps.com` (Hostinger), a company domain rather than one named after the app; app host `deadstock.pxlnxt-apps.com` (proposed, can change until the first deploy) | The server and production app no longer wait for the final name; a rename later needs no new URL; other apps can use other subdomains |
 | 2026-12-18 | Future apps share one VM: per app its own repo, subdomain, Linux user, folder, port and database (DEPLOY.md); deploy scripts stay specific to this app until a second one exists | One free VM is enough to start; separate users and databases keep the apps apart; generalising now would be guesswork |
+| 2026-12-18 | Deploy scripts work on OCI and on a plain Ubuntu VPS (Hostinger KVM 2 is the fallback while OCI A1 is out of capacity); the host is decided when a server exists | Same steps and user (`ubuntu`) on both; `prepare-vps.sh` covers the root login, `open-ports.sh` picks iptables or ufw |
+| 2026-12-18 | Off OCI, backups still go to the OCI bucket, through a write-only upload link (pre-authenticated request) plus a 14-day retention rule | No new account or cost, a copy at another company, and the server still can't read or delete backups. Trade-off: the link expires yearly; the heartbeat reports it |
 
 ## 8. Open questions
 
 - Final app name (domain settled 2026-12-18: `pxlnxt-apps.com`) — dev app currently "clearance - local". Screened 2026-12-17 (docs/LISTING.md §1): Stalo and Clearo clash with existing marks/apps; Idlo is usable but likely not registrable (Article 6ter IGO abbreviation); Driftstock cleanest so far. Listing name max 30 characters, brand first: with " – Dead Stock Clearance" the brand can have 7 characters at most. Official trademark search before using the name in the listing.
+- Host: OCI or Hostinger. On Hostinger, update *Service providers* on the privacy page before the first deploy (DEPLOY.md, Before you start).
 - Legal entity name/address for the privacy policy, real `SUPPORT_EMAIL`, and a review of the policy text before listing *(P7.3)*
 - Email provider for the digest *(P4.3: any SMTP provider works; pick one before deploy and set up SPF/DKIM for the sending domain)*
 - Should auto-rules be Starter or Growth only?

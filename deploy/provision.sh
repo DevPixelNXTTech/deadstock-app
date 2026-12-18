@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# P9.1 — one-time server setup for the app on an OCI Always Free Ampere VM (Ubuntu 24.04, arm64).
+# P9.1 — one-time server setup for the app on an Ubuntu 24.04 VM (OCI Ampere arm64, or a VPS
+# such as Hostinger, x86-64; there run prepare-vps.sh first).
 #
 #   sudo bash deploy/provision.sh app.example.com
 #
@@ -97,7 +98,7 @@ node -v; npm -v; pm2 -v; nginx -v 2>&1; mariadb --version; certbot --version
 cat <<NEXT
 
 Done. Next (see DEPLOY.md):
-  P9.2  open ports 80/443 in the OCI security list AND in this VM's iptables
+  P9.2  open ports 80/443 in the host's firewall AND on this VM (deploy/open-ports.sh)
   then  sudo certbot --nginx -d ${DOMAIN} --redirect
   P9.3  as ${APP_USER}: clone into ${APP_DIR}, write .env, npm ci, build, migrate, pm2 start
 NEXT
