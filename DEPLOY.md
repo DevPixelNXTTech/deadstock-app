@@ -26,14 +26,14 @@ Files used here:
 ## Before you start
 - A VM: Ubuntu 24.04 (Canonical image, not Oracle Linux), shape VM.Standard.A1.Flex, e.g. 2 OCPU / 12 GB.
   Give it a **reserved public IP** so it survives a stop/start (bulk queries allowlist it, P9.4).
-- A domain (or subdomain) with an **A record** pointing to that IP, e.g. `app.example.com`.
+- DNS (Hostinger, domain `pxlnxt-apps.com`): an **A record** named `deadstock` pointing to that IP, so the app is at `deadstock.pxlnxt-apps.com`.
 - Your SSH key added when creating the VM. Log in: `ssh ubuntu@<ip>`.
 
 ## P9.1 — Install the stack
 ```bash
 git clone https://github.com/<you>/deadstock-app.git /tmp/deadstock-setup   # private repo: use a deploy key or a token
 cd /tmp/deadstock-setup
-sudo bash deploy/provision.sh app.example.com
+sudo bash deploy/provision.sh deadstock.pxlnxt-apps.com
 ```
 It installs Node 24 LTS, PM2, Nginx, Certbot and MariaDB, creates the `deadstock` user, `/srv/deadstock`,
 the database with its own user (the `DATABASE_URL` is saved in `/root/deadstock-db.txt`, readable by root only),
@@ -43,7 +43,7 @@ Check:
 ```bash
 node -v                      # v24.x
 sudo ss -tlnp | grep -E ':3306|:80 '   # 3306 on 127.0.0.1 only, 80 on 0.0.0.0
-curl -sI http://127.0.0.1/ -H 'Host: app.example.com'   # 502 is expected until the app runs (P9.3)
+curl -sI http://127.0.0.1/ -H 'Host: deadstock.pxlnxt-apps.com'   # 502 is expected until the app runs (P9.3)
 ```
 
 To look at the data from your PC, use an SSH tunnel (no phpMyAdmin on the server):
@@ -63,13 +63,13 @@ Traffic has to pass two firewalls; opening only one is the classic OCI mistake (
    Leave the existing SSH rule (22). Don't add 3000 or 3306: the app and the DB are reached only on the VM.
 2. **VM firewall** (iptables on the VM): `sudo bash deploy/open-ports.sh`.
    It inserts the two ACCEPT rules *above* the image's final REJECT rule and saves them so they survive a reboot.
-3. Check from your PC: `curl -I http://app.example.com/`
+3. Check from your PC: `curl -I http://deadstock.pxlnxt-apps.com/`
    - times out → step 1 or 2 is missing
    - `502 Bad Gateway` → both open, Nginx answers; the app isn't running yet (P9.3)
-4. HTTPS certificate (needs port 80 reachable): `sudo certbot --nginx -d app.example.com --redirect`.
+4. HTTPS certificate (needs port 80 reachable): `sudo certbot --nginx -d deadstock.pxlnxt-apps.com --redirect`.
    Certbot asks for an email and for you to accept Let's Encrypt's terms. Renewal is automatic:
    `systemctl list-timers | grep certbot`; test it with `sudo certbot renew --dry-run`.
-   Then `curl -I https://app.example.com/` should answer over HTTPS (still 502 until P9.3).
+   Then `curl -I https://deadstock.pxlnxt-apps.com/` should answer over HTTPS (still 502 until P9.3).
 
 ## P9.3 — Deploy the code and start it
 **1. Read access to the private repo** (once). As the app user, make a key and add it to GitHub as a
@@ -84,7 +84,7 @@ sudo -u deadstock -H git clone git@github.com:<you>/deadstock-app.git /srv/deads
 **2. `.env`** — `sudo -u deadstock -H cp /srv/deadstock/deploy/env.production.example /srv/deadstock/.env`,
 then fill it in (`sudo -u deadstock -H nano /srv/deadstock/.env`):
 - `DATABASE_URL`: from `sudo cat /root/deadstock-db.txt`
-- `SHOPIFY_*`: the **production** app's key/secret (P9.4 creates it); `SHOPIFY_APP_URL=https://<domain>`
+- `SHOPIFY_*`: the **production** app's key/secret (P9.4 creates it); `SHOPIFY_APP_URL=https://deadstock.pxlnxt-apps.com`
 - `CRON_SECRET`: `openssl rand -hex 32`
 - `SMTP_URL`, `EMAIL_FROM`, `SUPPORT_EMAIL`: real values (production refuses to send without them)
 
@@ -120,7 +120,7 @@ sudo reboot   # then healthz and pm2 status again: the app must come back by its
 1. On your PC, in the project folder: `shopify app config link` → **Create a new app** → name it →
    when asked for the config name, enter `production`. Note the new app's **Client ID**.
 2. Overwrite that file with the generated one (same scopes, webhooks and events as `shopify.app.toml`):
-   `node deploy/make-production-toml.mjs --client-id <Client ID> --domain app.example.com`, then commit it.
+   `node deploy/make-production-toml.mjs --client-id <Client ID> --domain deadstock.pxlnxt-apps.com`, then commit it.
    Never edit `shopify.app.production.toml` by hand: change `shopify.app.toml` and run the command again.
 3. `npm run deploy:shopify` — refuses if the production file is stale, then runs
    `shopify app deploy --config production` (creates a version and releases it to the production app).
@@ -184,12 +184,12 @@ Three independent signals, so one failure can't hide another:
 
 | Signal | Catches | Set up |
 |---|---|---|
-| Uptime check on `https://<domain>/healthz` | VM, Nginx, app or DB down; certificate expired | external monitor (1) |
+| Uptime check on `https://deadstock.pxlnxt-apps.com/healthz` | VM, Nginx, app or DB down; certificate expired | external monitor (1) |
 | Error emails to `ALERT_EMAIL` | exceptions in pages, webhooks, scans, auto restore, digest | `.env` (2) |
 | Heartbeats for the daily scan and the backup | cron not running, job silently stopped | external monitor (3) |
 
 **1. Uptime monitor.** Any external HTTP monitor with a free tier works (e.g. UptimeRobot, Better Stack).
-Check `https://<domain>/healthz` every 5 minutes, alert when the status isn't 200 or the body isn't `ok`.
+Check `https://deadstock.pxlnxt-apps.com/healthz` every 5 minutes, alert when the status isn't 200 or the body isn't `ok`.
 Also enable its SSL-expiry alert (Certbot renews automatically; this catches a broken renewal).
 It must run outside OCI: a check from the VM can't report that the VM is down.
 

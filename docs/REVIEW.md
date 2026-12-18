@@ -72,7 +72,7 @@ Other things noticed while auditing:
 >    and up), weekly email.
 >
 > Demo store with data: {demo store URL} — collaborator access on request.
-> Privacy policy: {https://<domain>/privacy}. Support: {SUPPORT_EMAIL}.
+> Privacy policy: https://deadstock.pxlnxt-apps.com/privacy. Support: {SUPPORT_EMAIL}.
 
 Check every step against the production app before submitting; fix the wording if a label changed.
 

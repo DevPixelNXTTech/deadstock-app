@@ -427,10 +427,11 @@ Each task: **what to build** → **done when** (acceptance test you can do by ha
 | 2026-12-17 | No shop-domain form in production (public page and `/auth/login`); kept outside production for local testing | App Store requirement 2.3.1: install only from Shopify surfaces |
 | 2026-12-17 | Keep the "Include new products" switch as a normal feature (label without "for testing"); testing instructions point reviewers to it | Review stores only have new products, so detection would show nothing; product age can't be faked |
 | 2026-12-17 | One Admin API version everywhere: 2026-10 (app, webhooks, events, codegen); upgrade all together | 2027-01 wasn't stable yet; mixed versions mean webhook payloads and queries can differ in shape |
+| 2026-12-18 | Domain `pxlnxt-apps.com` (Hostinger), a company domain rather than one named after the app; app host `deadstock.pxlnxt-apps.com` (proposed, can change until the first deploy) | The server and production app no longer wait for the final name; a rename later needs no new URL; other apps can use other subdomains |
 
 ## 8. Open questions
 
-- Final app name and domain — dev app currently "clearance - local". Screened 2026-12-17 (docs/LISTING.md §1): Stalo and Clearo clash with existing marks/apps; Idlo is usable but likely not registrable (Article 6ter IGO abbreviation); Driftstock cleanest so far. Listing name max 30 characters, brand first: with " – Dead Stock Clearance" the brand can have 7 characters at most. Official trademark search before buying the domain.
+- Final app name (domain settled 2026-12-18: `pxlnxt-apps.com`) — dev app currently "clearance - local". Screened 2026-12-17 (docs/LISTING.md §1): Stalo and Clearo clash with existing marks/apps; Idlo is usable but likely not registrable (Article 6ter IGO abbreviation); Driftstock cleanest so far. Listing name max 30 characters, brand first: with " – Dead Stock Clearance" the brand can have 7 characters at most. Official trademark search before using the name in the listing.
 - Legal entity name/address for the privacy policy, real `SUPPORT_EMAIL`, and a review of the policy text before listing *(P7.3)*
 - Email provider for the digest *(P4.3: any SMTP provider works; pick one before deploy and set up SPF/DKIM for the sending domain)*
 - Should auto-rules be Starter or Growth only?
