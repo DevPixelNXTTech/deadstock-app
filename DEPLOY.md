@@ -23,6 +23,29 @@ Files used here:
 | `ecosystem.config.cjs` | PM2 process file: one process, fork mode |
 | `deploy/env.production.example` | List of production env vars |
 
+## More apps on the same VM (later)
+
+The VM, VCN and SSH key are shared, so they get company names (`pxlnxt-apps`). Everything else is per app:
+
+| Per app | This app | Next app (example) |
+|---|---|---|
+| Git repo, Shopify production app | `deadstock-app` | its own |
+| Host name (A record to the same IP) | `deadstock.pxlnxt-apps.com` | `<slug>.pxlnxt-apps.com` |
+| Linux user, folder, PM2 process | `deadstock`, `/srv/deadstock` | `<slug>`, `/srv/<slug>` |
+| Local port | 3000 | 3001, 3002, … |
+| Database and DB user | `deadstock` | `<slug>` |
+| `.env` with its own `CRON_SECRET` | `/srv/deadstock/.env` | `/srv/<slug>/.env` |
+| Certificate, backup file/config, uptime checks | own | own |
+
+The scripts in `deploy/` are written for `deadstock`. For a second app, copy `deploy/` and
+`ecosystem.config.cjs` into its repo and replace the slug **and port 3000**. Also:
+
+- `setup-backups.sh` skips its cron line if root's crontab already mentions `deploy/backup-db.sh` (any app):
+  make that check match the app's full path, and use another time than 03:30 and 05:15 UTC.
+- Ports 80/443 are already open (P9.2); only DNS, the Nginx site and the certificate are new.
+- Memory: each app may use up to 700 MB (PM2 limit), plus MariaDB and the build during a deploy. Check `free -h`
+  before adding one. If the VM goes down, all apps on it go down.
+
 ## Before you start
 - A VM: Ubuntu 24.04 (Canonical image, not Oracle Linux), shape VM.Standard.A1.Flex, e.g. 2 OCPU / 12 GB.
   Give it a **reserved public IP** so it survives a stop/start (bulk queries allowlist it, P9.4).

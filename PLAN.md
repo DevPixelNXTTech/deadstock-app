@@ -428,6 +428,7 @@ Each task: **what to build** → **done when** (acceptance test you can do by ha
 | 2026-12-17 | Keep the "Include new products" switch as a normal feature (label without "for testing"); testing instructions point reviewers to it | Review stores only have new products, so detection would show nothing; product age can't be faked |
 | 2026-12-17 | One Admin API version everywhere: 2026-10 (app, webhooks, events, codegen); upgrade all together | 2027-01 wasn't stable yet; mixed versions mean webhook payloads and queries can differ in shape |
 | 2026-12-18 | Domain `pxlnxt-apps.com` (Hostinger), a company domain rather than one named after the app; app host `deadstock.pxlnxt-apps.com` (proposed, can change until the first deploy) | The server and production app no longer wait for the final name; a rename later needs no new URL; other apps can use other subdomains |
+| 2026-12-18 | Future apps share one VM: per app its own repo, subdomain, Linux user, folder, port and database (DEPLOY.md); deploy scripts stay specific to this app until a second one exists | One free VM is enough to start; separate users and databases keep the apps apart; generalising now would be guesswork |
 
 ## 8. Open questions
 
